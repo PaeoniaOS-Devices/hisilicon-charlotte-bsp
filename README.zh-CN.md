@@ -23,7 +23,7 @@
 
 ## 适配推进中设备
 
-- [`profiles/huawei/qingyun-l420x/`](profiles/huawei/qingyun-l420x/README.zh-CN.md)：**华为擎云 L420x** — [硬件与子系统状态表](profiles/huawei/qingyun-l420x/HARDWARE.zh-CN.md)（**Stage 1：基础可启动**）
+- [`profiles/huawei/qingyun-l420x/`](profiles/huawei/qingyun-l420x/README.zh-CN.md)：**华为擎云 L420x**，[硬件与子系统状态表](profiles/huawei/qingyun-l420x/HARDWARE.zh-CN.md)（**Stage 1：基础可启动**）
 
 ---
 
