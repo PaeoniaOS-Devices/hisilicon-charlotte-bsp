@@ -11,6 +11,6 @@
 - `audio-media/` — 音频路由与多媒体编解码 HAL/VDI 适配
 - `connectivity/` — 有线网卡、Wi-Fi 与蓝牙用户态配置
 - `power-acpi/` — 电池、充电、温控与休眠唤醒适配
-- `recovery-platform/` — 对接 [`UniOHOS/recovery`](https://github.com/UniOHOS/recovery) 的芯片平台适配实现
+- `recovery-platform/` — 对接 [`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery) 的芯片平台适配实现
 
 本目录仅允许存放纯文本源码、构建脚本与声明式配置，严禁提交任何闭源二进制（`.so`、`.bin`、`.fw`、`.ta`、`.img`）。

@@ -6,4 +6,4 @@ Board-specific configuration, init/fstab overlays, and hardware status tracking 
 
 - **Current Stage**: `Stage 1` (Minimal Boot — kernel boots into early userspace, Ethernet serial debug and `HDC` shell verified; CPU rendering and display bring-up in progress; initial sources are being organized for upload)
 - **Hardware Matrix**: [`HARDWARE.md`](HARDWARE.md)
-- **Kernel, DeviceTree & ACPI**: [`UniOHOS-Devices/hisilicon-kirin9000c-kernel`](https://github.com/UniOHOS-Devices/hisilicon-kirin9000c-kernel) (`dts/huawei/qingyun-l420x/`)
+- **Kernel, DeviceTree & ACPI**: [`PaeoniaOS-Devices/hisilicon-kirin9000c-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-kernel) (`dts/huawei/qingyun-l420x/`)

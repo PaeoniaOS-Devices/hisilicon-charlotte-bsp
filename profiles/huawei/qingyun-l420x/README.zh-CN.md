@@ -6,4 +6,4 @@
 
 - **当前阶段**：`Stage 1`（基础可启动 — 内核可正常引导至早期用户态，网口串口调试与 `HDC` 交互已验证，当前推进 CPU 渲染与显示输出适配，首批源码正在整理上传）
 - **硬件适配状态表**：[`HARDWARE.zh-CN.md`](HARDWARE.zh-CN.md)
-- **配套内核与设备树/ACPI**：[`UniOHOS-Devices/hisilicon-kirin9000c-kernel`](https://github.com/UniOHOS-Devices/hisilicon-kirin9000c-kernel)（`dts/huawei/qingyun-l420x/`）
+- **配套内核与设备树/ACPI**：[`PaeoniaOS-Devices/hisilicon-kirin9000c-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-kernel)（`dts/huawei/qingyun-l420x/`）
