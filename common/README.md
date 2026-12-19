@@ -11,6 +11,6 @@ Place silicon-wide `Kirin 9000C` userspace adaptation code here so sibling `Kiri
 - `audio-media/` — Audio routing and media codec HAL/VDI bindings
 - `connectivity/` — Ethernet, Wi-Fi, and Bluetooth userspace configuration
 - `power-acpi/` — Battery, charging, thermal, and suspend/resume adaptation
-- `recovery-platform/` — Platform implementation for [`UniOHOS/recovery`](https://github.com/UniOHOS/recovery)
+- `recovery-platform/` — Platform implementation for [`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery)
 
 Only pure UTF-8 source code, build recipes, and declarative configuration files are permitted. Never commit proprietary binaries (`.so`, `.bin`, `.fw`, `.ta`, `.img`).

@@ -1,8 +1,8 @@
-UniOHOS HiSilicon Kirin 9000C Hardware Adaptation Layer (BSP)
-Copyright 2026 UniOHOS Contributors
+PaeoniaOS HiSilicon Kirin 9000C Hardware Adaptation Layer (BSP)
+Copyright 2026 PaeoniaOS Contributors
 
-This product includes software developed by the UniOHOS community
-(https://github.com/UniOHOS).
+This product includes software developed by the PaeoniaOS community
+(https://github.com/PaeoniaOS).
 
 Zero proprietary vendor binaries, firmware blobs, or commercial assets are
 distributed in this repository. All source files are licensed under the
