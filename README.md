@@ -6,7 +6,7 @@
 
 > **Early Development & Compliance**: PaeoniaOS (*Porting HarmonyOS & OpenHarmony to non-native hardware*) is under active development and interfaces may change. Public repositories contain source code, recipes, and documentation only (no proprietary firmware or prebuilt commercial images); see [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) for full compliance and non-affiliation terms.
 
-> **Repository Status**: Initial repository layout is online; Stage 1 bring-up sources for Huawei Qingyun L420x are currently being organized and uploaded.
+> **Repository Status**: The initial repository layout is online; Stage 1 bring-up sources for Huawei Qingyun L420x are currently being organized and uploaded.
 
 ---
 
@@ -31,11 +31,11 @@ This repository hosts the open-source userspace hardware adaptation layer (`Apac
 
 - **Kernel, DeviceTree & ACPI (`GPL-2.0-only`)**: [`PaeoniaOS-Devices/hisilicon-kirin9000c-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-kernel)
 - **Core Platform & Build Tooling**: [`PaeoniaOS/core`](https://github.com/PaeoniaOS/core), [`PaeoniaOS/builder`](https://github.com/PaeoniaOS/builder), [`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery)
-- **Device Registry**: [`PaeoniaOS/devices`](https://github.com/PaeoniaOS/devices) (register `devices/huawei/qingyun-l420x/` once bring-up sources and manifest are ready)
+- **Device Registry**: [`PaeoniaOS/devices`](https://github.com/PaeoniaOS/devices) (register `devices/huawei/qingyun-l420x/` once the bring-up sources and manifest are ready)
 - **Porting Guidelines**: [`DEVICE-GUIDELINES.md`](https://github.com/PaeoniaOS/.github/blob/main/DEVICE-GUIDELINES.md)
 
 ## License & Compliance
 
 - Licensed under the [Apache License, Version 2.0](LICENSE); see [`NOTICE`](NOTICE).
 - **Compliance & Contributing**: Source and configuration only (zero proprietary binaries); commits require DCO 1.1 sign-off (`git commit -s`). See [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) and [`CONTRIBUTING.md`](https://github.com/PaeoniaOS/.github/blob/main/CONTRIBUTING.md).
-- **Non-Affiliation**: Independent open-source community, not affiliated with any silicon or device vendor; brand names are used solely for hardware compatibility identification.
+- **Non-Affiliation**: PaeoniaOS is an independent open-source community and is not affiliated with any silicon or device vendor; brand names are used solely for hardware compatibility identification.
