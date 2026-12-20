@@ -1,8 +1,8 @@
 **English** | [简体中文](README.zh-CN.md)
 
-# PaeoniaOS-Devices / hisilicon-kirin9000c-bsp
+# PaeoniaOS-Devices / hisilicon-charlotte-bsp
 
-**OpenHarmony / HarmonyOS Hardware Adaptation Layer (BSP) for HiSilicon `Kirin 9000C` Silicon**
+**OpenHarmony / HarmonyOS Hardware Adaptation Layer (BSP) for HiSilicon Charlotte (`Kirin 9000S / 9000C / T90`) Silicon**
 
 > **Early Development & Compliance**: PaeoniaOS (an open-source project porting HarmonyOS & OpenHarmony to non-native hardware, not a standalone operating system) is under active development and interfaces may change. Public repositories contain source code, recipes, and documentation only (no proprietary firmware or prebuilt commercial images); see [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) for full compliance and non-affiliation terms.
 
@@ -12,7 +12,7 @@
 
 ## Scope & Architecture
 
-This repository hosts the open-source userspace hardware adaptation layer (`Apache-2.0`) shared across HiSilicon `Kirin 9000C` platforms for HarmonyOS & OpenHarmony porting under **PaeoniaOS**. Devices sharing `Kirin 9000C` reuse `common/` userspace modules and isolate board-specific PC/device configuration under `profiles/<vendor>/<model>/` on `main`.
+This repository hosts the open-source userspace hardware adaptation layer (`Apache-2.0`) shared across HiSilicon Charlotte (`Kirin 9000S / 9000C / T90`) platforms for HarmonyOS & OpenHarmony porting under **PaeoniaOS**. Devices sharing the `hisilicon,charlotte` silicon family reuse `common/` userspace modules and isolate board-specific PC/device configuration under `profiles/<vendor>/<model>/` on `main`.
 
 | Directory | Purpose |
 | :--- | :--- |
@@ -29,7 +29,7 @@ This repository hosts the open-source userspace hardware adaptation layer (`Apac
 
 ## Related Repositories
 
-- **Kernel, DeviceTree & ACPI (`GPL-2.0-only`)**: [`PaeoniaOS-Devices/hisilicon-kirin9000c-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-kernel)
+- **Kernel, DeviceTree & ACPI (`GPL-2.0-only`)**: [`PaeoniaOS-Devices/hisilicon-charlotte-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-charlotte-kernel)
 - **Porting Core & Build Tooling**: [`PaeoniaOS/core`](https://github.com/PaeoniaOS/core), [`PaeoniaOS/builder`](https://github.com/PaeoniaOS/builder), [`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery)
 - **Device Registry**: [`PaeoniaOS/devices`](https://github.com/PaeoniaOS/devices) (register `devices/huawei/qingyun-l420x/` once the bring-up sources and manifest are ready)
 - **Porting Guidelines**: [`DEVICE-GUIDELINES.md`](https://github.com/PaeoniaOS/.github/blob/main/DEVICE-GUIDELINES.md)
