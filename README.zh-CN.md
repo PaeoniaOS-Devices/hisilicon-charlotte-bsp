@@ -30,7 +30,7 @@
 ## 关联仓库
 
 - **配套内核与设备树/ACPI 仓（`GPL-2.0-only`）**：[`PaeoniaOS-Devices/hisilicon-kirin9000c-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-kernel)
-- **核心平台与构建工具**：[`PaeoniaOS/core`](https://github.com/PaeoniaOS/core)、[`PaeoniaOS/builder`](https://github.com/PaeoniaOS/builder)、[`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery)
+- **核心适配与构建工具**：[`PaeoniaOS/core`](https://github.com/PaeoniaOS/core)、[`PaeoniaOS/builder`](https://github.com/PaeoniaOS/builder)、[`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery)
 - **设备总索引仓**：[`PaeoniaOS/devices`](https://github.com/PaeoniaOS/devices)（首批代码与配方就绪后，通过 PR 注册 `devices/huawei/qingyun-l420x/` 档案）
 - **移植指南**：[`DEVICE-GUIDELINES.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/DEVICE-GUIDELINES.zh-CN.md)
 
