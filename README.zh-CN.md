@@ -4,7 +4,7 @@
 
 **海思麒麟 9000C（`Kirin 9000C`）芯片平台 OpenHarmony / HarmonyOS 用户态硬件适配层（BSP）**
 
-> **开发阶段与合规说明**：PaeoniaOS（面向非原生硬件的 HarmonyOS 与 OpenHarmony 移植）处于早期迭代阶段，接口与目录结构仍可能调整。公开仓库仅存放开源代码、构建配方与文档，不托管任何闭源固件或商业预编译镜像；完整合规与非官方关联说明见 [`LEGAL.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.zh-CN.md)。
+> **开发阶段与合规说明**：PaeoniaOS（并非独立操作系统或发行版，而是面向非原生硬件的 HarmonyOS 与 OpenHarmony 移植项目）处于早期迭代阶段，接口与目录结构仍可能调整。公开仓库仅存放开源代码、构建配方与文档，不托管任何闭源固件或商业预编译镜像；完整合规与非官方关联说明见 [`LEGAL.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.zh-CN.md)。
 
 > **仓库状态**：当前已完成初始目录骨架搭建，华为擎云 L420x 的 Stage 1 适配代码正在整理并陆续上传。
 
@@ -12,7 +12,7 @@
 
 ## 仓库职责与目录结构
 
-本仓库承载 **PaeoniaOS** 面向海思 `Kirin 9000C` 芯片平台的开源用户态硬件适配代码（`Apache-2.0`）。同芯片设备统一在 `main` 分支共享 `common/` 芯片通用适配层，通过二级目录 `profiles/<厂商>/<机型>/` 隔离板级配置与硬件状态表。
+本仓库承载 **PaeoniaOS** 面向海思 `Kirin 9000C` 芯片平台的 HarmonyOS 与 OpenHarmony 移植适配用户态代码（`Apache-2.0`）。同芯片设备统一在 `main` 分支共享 `common/` 芯片通用适配层，通过二级目录 `profiles/<厂商>/<机型>/` 隔离板级配置与硬件状态表。
 
 | 目录 | 职责说明 |
 | :--- | :--- |
@@ -38,4 +38,4 @@
 
 - 采用 [Apache License, Version 2.0](LICENSE) 开源发布，详见 [`NOTICE`](NOTICE)。
 - **开源合规与贡献**：仅接收纯文本源码与配置（不含任何闭源固件或编译二进制），提交须附带 DCO 1.1 签名（`git commit -s`），详见 [`LEGAL.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.zh-CN.md) 与 [`CONTRIBUTING.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/CONTRIBUTING.zh-CN.md)。
-- **非官方声明**：本项目为独立开源社区维护，与各芯片及终端厂商无隶属或背书关系，文中品牌名称仅用于硬件兼容说明。
+- **非官方声明**：PaeoniaOS 为独立开源移植项目，并非独立操作系统或发行版，与各芯片及终端厂商无隶属或背书关系，文中品牌名称仅用于硬件兼容说明。
