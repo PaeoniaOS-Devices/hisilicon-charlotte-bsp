@@ -30,7 +30,7 @@ This repository hosts the open-source userspace hardware adaptation layer (`Apac
 ## Related Repositories
 
 - **Kernel, DeviceTree & ACPI (`GPL-2.0-only`)**: [`PaeoniaOS-Devices/hisilicon-kirin9000c-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-kirin9000c-kernel)
-- **Core Platform & Build Tooling**: [`PaeoniaOS/core`](https://github.com/PaeoniaOS/core), [`PaeoniaOS/builder`](https://github.com/PaeoniaOS/builder), [`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery)
+- **Porting Core & Build Tooling**: [`PaeoniaOS/core`](https://github.com/PaeoniaOS/core), [`PaeoniaOS/builder`](https://github.com/PaeoniaOS/builder), [`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery)
 - **Device Registry**: [`PaeoniaOS/devices`](https://github.com/PaeoniaOS/devices) (register `devices/huawei/qingyun-l420x/` once the bring-up sources and manifest are ready)
 - **Porting Guidelines**: [`DEVICE-GUIDELINES.md`](https://github.com/PaeoniaOS/.github/blob/main/DEVICE-GUIDELINES.md)
 
