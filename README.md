@@ -4,7 +4,7 @@
 
 **OpenHarmony / HarmonyOS Hardware Adaptation Layer (BSP) for HiSilicon Charlotte (`Kirin 9000S / 9000C / T90`) Silicon**
 
-> **Early Development & Compliance**: PaeoniaOS (an open-source project porting HarmonyOS & OpenHarmony to non-native hardware, not a standalone operating system) is under active development and interfaces may change. Public repositories contain source code, recipes, and documentation only (no proprietary firmware or prebuilt commercial images); see [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) for full compliance and non-affiliation terms.
+> **Early Development & Compliance**: **Bringing HarmonyOS to more devices.** PaeoniaOS (an open-source project porting HarmonyOS & OpenHarmony to non-native hardware, not a standalone operating system) is under active development and interfaces may change. Public repositories contain source code, recipes, and documentation only (no proprietary firmware or prebuilt commercial images); see [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) for full compliance and non-affiliation terms.
 
 > **Repository Status**: The initial repository layout is online; Stage 1 bring-up sources for Huawei Qingyun L420x are currently being organized and uploaded.
 
