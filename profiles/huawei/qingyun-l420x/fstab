@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Huawei Qingyun L420x reference fstab.
+#
+# Replace every <...> placeholder with the value from `blkid` on the target
+# device. The layout below mirrors the UOS 5.10.97 factory image used during
+# Stage 1. Do not commit real device UUIDs or serial numbers.
+UUID=<root-uuid>	/		ext4	rw,relatime	0 1
+UUID=<boot-uuid>	/boot		ext4	rw,relatime	0 2
+UUID=<efi-uuid>		/boot/efi	vfat	rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=iso8859-1,shortname=mixed,utf8,errors=remount-ro	0 2
+UUID=<recovery-uuid>	/recovery	ext4	rw,relatime	0 2
+UUID=<data-uuid>	/data		ext4	rw,relatime	0 2
+UUID=<swap-uuid>	none		swap	defaults	0 0
+
+/data/home	/home	none	defaults,bind	0 0
+/data/opt	/opt	none	defaults,bind	0 0
+/data/root	/root	none	defaults,bind	0 0
+/data/var	/var	none	defaults,bind	0 0

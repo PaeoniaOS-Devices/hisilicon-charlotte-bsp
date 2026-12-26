@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Stock UOS 5.10.97 arm64 kernel command line captured from the L420x.
+# Replace <root-uuid> and <swap-partition> with the target device values.
+# This file documents the vendor baseline; it is not an OpenHarmony cmdline.
+arm64.nobf16 androidboot.slot_suffix=_a mntn_switch=011111111111101000101100000000000000011010000010001 last_bootup_keypoint=32 reboot_reason=COLDBOOT exception_subtype=no tz_uefi_enable=1 dma_zone_only=true swiotlb=2 allow_file_spec_access=true androidboot.swtype=normal spec_info=6 normal_reset_type=COLDBOOT initrd=\EFI\BOOT\initrd.img-5.10.97-arm64-desktop-full root=UUID=<root-uuid> ro checkreqprot=1 useclinux=1 resume=<swap-partition> systemd.force-hibernate=1 video=efifb:nobgrt splash quiet console=tty loglevel=0 plymouth.ignore-serial-consoles locales=zh_CN.UTF-8 rng_core.default_quality=1000 DEEPIN_GFXMODE=$DEEPIN_GFXMODE ima_appraise=off luks.crypttab=n

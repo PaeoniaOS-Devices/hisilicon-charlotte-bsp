@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# One-shot OpenHarmony userland command line used on the L420x during Stage 1.
+# The stock UOS kernel and DTB are kept; only the initramfs and userland change.
+# Boot this entry once and return with: echo b > /proc/sysrq-trigger
+console=tty0 loglevel=7 panic=15 rdinit=/init selinux=0 ima_appraise=off ohos.boot.hardware=charlotte_pro ohhdc.compat=1 ohhdc.stage=3
+#
+# Optional CPU software-desktop probe (not the native OpenHarmony desktop):
+# console=tty0 loglevel=7 panic=15 rdinit=/init selinux=0 ima_appraise=off ohos.boot.hardware=charlotte_pro ohhdc.compat=1 ohhdc.stage=3 ohhdc.data=persist ohhdc.swdesktop=1 ohhdc.swdesktop.frames=180

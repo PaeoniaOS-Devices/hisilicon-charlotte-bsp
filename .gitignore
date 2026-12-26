@@ -21,6 +21,12 @@ dist/
 __pycache__/
 .build_tmp/
 
+# common/display-vdi build outputs
+common/display-vdi/drm-query
+common/display-vdi/drm-composer
+common/display-vdi/drm-splash
+common/display-vdi/sw-desktop
+
 # Keys & local editor files
 *.key
 *.pem

@@ -14,3 +14,9 @@
 - `recovery-platform/`：对接 [`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery) 的芯片平台适配实现
 
 本目录仅允许存放纯文本源码、构建脚本与声明式配置，严禁提交任何闭源二进制（`.so`、`.bin`、`.fw`、`.ta`、`.img`）。
+
+## 当前源码批次
+
+`display-vdi/` 已放入 Stage 1 的 DRM/KMS 工具、CPU 桌面与 display-buffer
+桥接源码。当前 HDI VDI 实现源自 GPL-3.0，按许可边界不放入本 Apache-2.0
+仓库；其余目录保留给后续阶段，当前不放占位二进制或虚假实现。
