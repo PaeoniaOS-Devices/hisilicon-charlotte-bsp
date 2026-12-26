@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 UniOHOS Contributors
+// Copyright (c) 2026 PaeoniaOS Contributors
 
 /*
  * sw-desktop -- minimal CPU-only software rendered desktop.
@@ -57,10 +57,8 @@ static void fill_rect(struct drm_present_buffer *buf,
                       uint32_t color)
 {
     if (x >= buf->width || y >= buf->height || w == 0 || h == 0) return;
-    uint32_t x1 = x + w;
-    uint32_t y1 = y + h;
-    if (x1 > buf->width) x1 = buf->width;
-    if (y1 > buf->height) y1 = buf->height;
+    uint32_t x1 = (w > buf->width - x) ? buf->width : x + w;
+    uint32_t y1 = (h > buf->height - y) ? buf->height : y + h;
     for (uint32_t yy = y; yy < y1; yy++) fill_row(buf, yy, x, x1, color);
 }
 
@@ -98,8 +96,10 @@ static void draw_window(struct drm_present_buffer *buf,
                         uint32_t accent, unsigned frame, int front)
 {
     if (x >= buf->width || y >= buf->height || w < 80 || h < 100) return;
-    if (x + w > buf->width) w = buf->width - x;
-    if (y + h > buf->height) h = buf->height - y;
+    if (w > buf->width - x) w = buf->width - x;
+    if (h > buf->height - y) h = buf->height - y;
+    /* Re-check after clipping to avoid unsigned underflow and divide-by-zero. */
+    if (w < 80 || h < 100) return;
 
     uint32_t border = rgb(0x90, 0x98, 0xA8);
     uint32_t title = front ? rgb(0x2A, 0x55, 0x8A) : rgb(0x40, 0x48, 0x58);
@@ -126,19 +126,22 @@ static void draw_window(struct drm_present_buffer *buf,
     for (uint32_t i = 0; i < 6; i++) {
         uint32_t ly = iy + ih + 20 + i * 26;
         if (ly + 10 >= y + h) break;
-        uint32_t lw = (w - 60) - ((i * 37U + frame * 11U) % (w / 2));
+        uint32_t max_lw = w - 60;
+        uint32_t span = max_lw > 1 ? max_lw / 2 : 1;
+        uint32_t lw = max_lw - ((i * 37U + frame * 11U) % span);
         fill_rect(buf, ix, ly, lw, 10, rgb(0x50, 0x58, 0x68));
     }
 }
 
 static void draw_frame(struct drm_present_buffer *buf, uint32_t frame)
 {
+    if (!buf || !buf->map || buf->width == 0 || buf->height == 0) return;
     uint32_t width = buf->width;
     uint32_t height = buf->height;
 
     /* Gradient wallpaper, one constant colour per row (cheap + real pixels). */
     for (uint32_t y = 0; y < height; y++) {
-        uint32_t t = (uint32_t)(((uint64_t)y * 255U) / (height ? height : 1));
+        uint32_t t = (uint32_t)(((uint64_t)y * 255U) / height);
         uint32_t r = 0x0C + (t >> 3);
         uint32_t g = 0x18 + (t >> 2);
         uint32_t b = 0x38 + (t >> 1);
@@ -146,17 +149,21 @@ static void draw_frame(struct drm_present_buffer *buf, uint32_t frame)
     }
 
     /* Decorative vertical bands. */
-    for (uint32_t x = 0; x < width; x += 360)
-        fill_rect(buf, x, 80, 2, height - 200, rgb(0x1C, 0x30, 0x58));
+    if (height > 200) {
+        for (uint32_t x = 0; x < width; x += 360)
+            fill_rect(buf, x, 80, 2, height - 200, rgb(0x1C, 0x30, 0x58));
+    }
 
     /* Top panel. */
-    uint32_t panel_h = 72;
+    uint32_t panel_h = height > 72 ? 72 : height;
     fill_rect(buf, 0, 0, width, panel_h, rgb(0x14, 0x16, 0x1E));
     fill_rect(buf, 24, 12, 220, 48, rgb(0x2A, 0x58, 0x96));
     for (uint32_t i = 0; i < 6; i++)
         fill_rect(buf, 300 + i * 120, 22, 88, 28, rgb(0x30, 0x38, 0x48));
-    uint32_t panel_ind = 0x40 + ((frame * 7U) & 0x3fU);
-    fill_rect(buf, width - 220, 20, 180, 32, rgb(0x20, panel_ind, 0x30));
+    if (width > 220) {
+        uint32_t panel_ind = 0x40 + ((frame * 7U) & 0x3fU);
+        fill_rect(buf, width - 220, 20, 180, 32, rgb(0x20, panel_ind, 0x30));
+    }
 
     /* Windows: second one moves to prove live re-composition. */
     uint32_t shift = (frame * 7U) % 220U;
@@ -164,22 +171,29 @@ static void draw_frame(struct drm_present_buffer *buf, uint32_t frame)
     draw_window(buf, 1180 + shift, 330, 1420, 880, rgb(0x40, 0x70, 0xB0), frame, 1);
 
     /* Bottom taskbar with app icons + animated 3x5 clock digits. */
-    uint32_t bar_y = height - 96;
-    fill_rect(buf, 0, bar_y, width, 96, rgb(0x18, 0x1A, 0x24));
+    uint32_t bar_h = height > 96 ? 96 : height;
+    uint32_t bar_y = height - bar_h;
+    fill_rect(buf, 0, bar_y, width, bar_h, rgb(0x18, 0x1A, 0x24));
     for (uint32_t i = 0; i < 5; i++)
         fill_rect(buf, 40 + i * 96, bar_y + 18, 64, 60,
                   rgb(0x30 + i * 20, 0x60, 0xA0 - i * 12));
-    uint32_t clock = (frame / 30U) % 10000U;
-    uint32_t cx = width - 400;
-    draw_digit(buf, cx, bar_y + 24, 10, clock / 1000U, rgb(0xE0, 0xEC, 0xF8));
-    draw_digit(buf, cx + 44, bar_y + 24, 10, (clock / 100U) % 10U, rgb(0xE0, 0xEC, 0xF8));
-    fill_rect(buf, cx + 86, bar_y + 58, 8, 8, rgb(0xE0, 0xEC, 0xF8));
-    draw_digit(buf, cx + 104, bar_y + 24, 10, (clock / 10U) % 10U, rgb(0xE0, 0xEC, 0xF8));
-    draw_digit(buf, cx + 148, bar_y + 24, 10, clock % 10U, rgb(0xE0, 0xEC, 0xF8));
+    if (width > 400) {
+        uint32_t clock = (frame / 30U) % 10000U;
+        uint32_t cx = width - 400;
+        draw_digit(buf, cx, bar_y + 24, 10, clock / 1000U, rgb(0xE0, 0xEC, 0xF8));
+        draw_digit(buf, cx + 44, bar_y + 24, 10, (clock / 100U) % 10U, rgb(0xE0, 0xEC, 0xF8));
+        fill_rect(buf, cx + 86, bar_y + 58, 8, 8, rgb(0xE0, 0xEC, 0xF8));
+        draw_digit(buf, cx + 104, bar_y + 24, 10, (clock / 10U) % 10U, rgb(0xE0, 0xEC, 0xF8));
+        draw_digit(buf, cx + 148, bar_y + 24, 10, clock % 10U, rgb(0xE0, 0xEC, 0xF8));
+    }
 
-    /* Moving cursor. */
-    uint32_t cursor_x = 300 + ((frame * 23U) % (width - 600));
-    uint32_t cursor_y = 400 + ((frame * 13U) % (height - 900));
+    /* Moving cursor with safe positive modulo bounds for small modes. */
+    uint32_t cx_base = width > 600 ? 300 : (width / 4);
+    uint32_t cx_range = width > 600 ? (width - 600) : 1;
+    uint32_t cy_base = height > 900 ? 400 : (height / 4);
+    uint32_t cy_range = height > 900 ? (height - 900) : 1;
+    uint32_t cursor_x = cx_base + ((frame * 23U) % cx_range);
+    uint32_t cursor_y = cy_base + ((frame * 13U) % cy_range);
     fill_rect(buf, cursor_x, cursor_y, 10, 34, rgb(0xF8, 0xF8, 0xF8));
     fill_rect(buf, cursor_x, cursor_y, 26, 8, rgb(0xF8, 0xF8, 0xF8));
 
@@ -265,9 +279,12 @@ int main(int argc, char **argv)
             printf("SW_DESKTOP_DUMP frame=%d path=%s\n", completed - 1, dumplast);
     }
 
+    uint32_t restore_w = drm_present_width(present);
+    uint32_t restore_h = drm_present_height(present);
     drm_present_close(present); /* restores original fb/mode */
-    printf("SW_DESKTOP_%s completed=%d restore=fb55_2880x1920\n",
-           stop_requested ? "INTERRUPTED" : "PASS", completed);
+    printf("SW_DESKTOP_%s completed=%d restore=%ux%u\n",
+           stop_requested ? "INTERRUPTED" : "PASS", completed,
+           restore_w, restore_h);
     fflush(stdout);
     return stop_requested ? 1 : 0;
 }

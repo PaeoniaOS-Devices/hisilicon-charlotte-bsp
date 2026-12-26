@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Copyright (c) 2026 UniOHOS Contributors
+# Copyright (c) 2026 PaeoniaOS Contributors
 #
 # Source-only build for the Kirin 9000C display adaptation.
 # The default cross compiler targets aarch64 Linux. Override CC/AR for the
@@ -37,8 +37,11 @@ libdisplay_buffer_bridge.so: src/display-buffer-bridge.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared $(LDFLAGS) \
 		-Wl,-soname,$@ -o $@ $< $(LDLIBS)
 
-libdrm_buffer_alloc.a: src/drm-buffer-alloc.c
+drm-buffer-alloc.o: src/drm-buffer-alloc.c src/drm-buffer-alloc.h include/oh-buffer-handle.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+libdrm_buffer_alloc.a: drm-buffer-alloc.o
 	$(AR) rcs $@ $<
 
 clean:
-	$(RM) $(TOOLS) $(SHARED) $(STATIC)
+	$(RM) $(TOOLS) $(SHARED) $(STATIC) *.o

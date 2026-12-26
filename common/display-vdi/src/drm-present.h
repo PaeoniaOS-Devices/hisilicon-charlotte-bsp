@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 UniOHOS Contributors
+// Copyright (c) 2026 PaeoniaOS Contributors
 
 #ifndef L420X_DRM_PRESENT_H
 #define L420X_DRM_PRESENT_H

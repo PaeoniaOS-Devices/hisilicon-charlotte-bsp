@@ -13,7 +13,7 @@ The current reference target is the Huawei Qingyun L420x running the stock UOS
 | `src/drm-present.c`, `src/drm-present.h` | Minimal DRM/KMS dumb-buffer, PRIME and page-flip helper used by the CPU rendering tools. |
 | `src/drm-buffer-alloc.c`, `src/drm-buffer-alloc.h` | OpenHarmony `BufferHandle` allocation helper on top of DRM dumb buffers. |
 | `src/drm-query.c` | Read-only connector, CRTC and mode inventory tool. |
-| `src/drm-composer.c` | Small userspace composer that owns `/dev/dri/card0` and serves frame requests over a Unix socket. |
+| `src/drm-composer.c`, `src/drm-present-protocol.h` | Small userspace composer that owns `/dev/dri/card0` and serves frame requests over a Unix socket, plus its wire protocol header. |
 | `src/drm-splash.c` | Raw XRGB splash presenter used for early display validation. |
 | `src/sw-desktop.c` | CPU-rasterised layered desktop demo with page flips; no GPU, HVGR or HDF dependency. |
 | `src/display-buffer-bridge.c` | Bounded wrapper around the stock vendor display-buffer VDI; replaces allocation, mmap and free slots with DRM dumb-buffer/PRIME operations. |

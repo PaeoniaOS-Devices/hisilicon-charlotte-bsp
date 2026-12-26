@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 UniOHOS Contributors
+// Copyright (c) 2026 PaeoniaOS Contributors
 
 #include "drm-buffer-alloc.h"
 
@@ -51,7 +51,7 @@ int drm_buffer_alloc(int drm_fd, uint32_t width, uint32_t height,
     dumb.height = height;
     dumb.bpp = 32;
     if (xioctl(drm_fd, DRM_IOCTL_MODE_CREATE_DUMB, &dumb) < 0) goto fail;
-    if (dumb.pitch > INT32_MAX || dumb.size > INT32_MAX) {
+    if (dumb.pitch > INT32_MAX || dumb.size > INT32_MAX || dumb.size == 0) {
         errno = EOVERFLOW;
         goto fail;
     }
@@ -74,9 +74,12 @@ int drm_buffer_alloc(int drm_fd, uint32_t width, uint32_t height,
         goto fail;
     }
     struct drm_mode_destroy_dumb release = { .handle = dumb.handle };
+    dumb.handle = 0; /* Ensure fail path never repeats DESTROY_DUMB. */
     if (xioctl(drm_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &release) < 0) {
+        int saved_errno = errno;
         close(request.fd);
         munmap(memory, dumb.size);
+        errno = saved_errno;
         goto fail;
     }
 
@@ -110,7 +113,7 @@ fail:
 void drm_buffer_free(BufferHandle *handle)
 {
     if (handle == NULL) return;
-    if (handle->virAddr != NULL) munmap(handle->virAddr, (size_t)handle->size);
+    if (handle->virAddr != NULL && handle->size > 0) munmap(handle->virAddr, (size_t)handle->size);
     if (handle->fd >= 0) close(handle->fd);
     free(handle);
 }

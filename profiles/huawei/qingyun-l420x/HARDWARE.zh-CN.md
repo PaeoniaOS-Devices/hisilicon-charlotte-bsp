@@ -9,7 +9,7 @@
 | 芯片与引导链 | 海思 `Kirin 9000C`（擎云 L420x 笔记本） | `正常` | UOS `5.10.97-arm64-desktop-full` 原厂内核与 DTB 可引导 OpenHarmony 用户态。 |
 | 调试与交互通道 | 网口 SSH/SCP 与 `HDC` | `正常` | 以网口 SSH/SCP 为主要调试通道。`HDC` 已实际使用，但主机侧会话可能失效，需要重新连接。 |
 | 显示与渲染 | 内置屏幕 / DRM-KMS / CPU 渲染 | `适配中` | DRM/KMS scanout、dumb buffer、PRIME 与 page flip 可用；CPU 软件桌面可输出实时帧。原生 OpenHarmony 桌面仍卡在 SA10 可见性。 |
-| 存储与分区挂载 | 内置硬盘 / UOS 根与 `/data` | `正常` | UOS 根与 `/data` 保持完整。OpenHarmony 数据镜像放在专用 `/dev/sdd7` 数据区；GPT、ESP 与分区表未改。 |
+| 存储与分区挂载 | 内置硬盘 / UOS 根与 `/data` | `正常` | UOS 根与 `/data` 保持完整。OpenHarmony 数据镜像放在专用 `/dev/sdd7`（出厂 UOS 分区示例）数据区；GPT、ESP 与分区表未改。 |
 | 键盘与触控板 | 笔记本内置键盘与触控板 | `计划中` | 当前源码批次没有输入 HAL 或键位映射源码。 |
 | 音频子系统 | 扬声器 / 麦克风 / 3.5mm 音频口 | `计划中` | 当前源码批次没有音频路由或编解码源码。 |
 | 网络与无线连接 | 有线网口 / Wi-Fi / 蓝牙 | `适配中` | 有线调试链路可用；Wi-Fi 与蓝牙待适配。 |

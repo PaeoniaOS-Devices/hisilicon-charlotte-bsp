@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 UniOHOS Contributors
+// Copyright (c) 2026 PaeoniaOS Contributors
 
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
@@ -27,35 +27,57 @@ static void die(const char *what)
     exit(1);
 }
 
+#define DRM_QUERY_MAX_RETRIES 5
+
+static void free_resources(struct drm_mode_card_res *res);
+static void free_connector(struct drm_mode_get_connector *conn);
+
 static struct drm_mode_card_res get_resources(int fd)
 {
     struct drm_mode_card_res res;
-    memset(&res, 0, sizeof(res));
-    if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
-        /* The first call may report EFAULT/ENOSPC while counts are zero. */
-        if (errno != EFAULT && errno != ENOSPC) {
-            die("DRM_IOCTL_MODE_GETRESOURCES(counts)");
+    for (int attempt = 0; attempt < DRM_QUERY_MAX_RETRIES; attempt++) {
+        memset(&res, 0, sizeof(res));
+        if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
+            /* The first call may report EFAULT/ENOSPC while counts are zero. */
+            if (errno != EFAULT && errno != ENOSPC) {
+                die("DRM_IOCTL_MODE_GETRESOURCES(counts)");
+            }
         }
+        uint32_t alloc_fbs = res.count_fbs;
+        uint32_t alloc_crtcs = res.count_crtcs;
+        uint32_t alloc_connectors = res.count_connectors;
+        uint32_t alloc_encoders = res.count_encoders;
+        if (alloc_fbs) {
+            res.fb_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_fbs, sizeof(uint32_t));
+            if (!res.fb_id_ptr) die("calloc fb ids");
+        }
+        if (alloc_crtcs) {
+            res.crtc_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_crtcs, sizeof(uint32_t));
+            if (!res.crtc_id_ptr) die("calloc crtc ids");
+        }
+        if (alloc_connectors) {
+            res.connector_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_connectors, sizeof(uint32_t));
+            if (!res.connector_id_ptr) die("calloc connector ids");
+        }
+        if (alloc_encoders) {
+            res.encoder_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_encoders, sizeof(uint32_t));
+            if (!res.encoder_id_ptr) die("calloc encoder ids");
+        }
+        if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
+            free_resources(&res);
+            if (errno == EFAULT || errno == ENOSPC) continue;
+            die("DRM_IOCTL_MODE_GETRESOURCES(ids)");
+        }
+        if (res.count_fbs <= alloc_fbs &&
+            res.count_crtcs <= alloc_crtcs &&
+            res.count_connectors <= alloc_connectors &&
+            res.count_encoders <= alloc_encoders) {
+            return res;
+        }
+        free_resources(&res);
     }
-    if (res.count_fbs) {
-        res.fb_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_fbs, sizeof(uint32_t));
-        if (!res.fb_id_ptr) die("calloc fb ids");
-    }
-    if (res.count_crtcs) {
-        res.crtc_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_crtcs, sizeof(uint32_t));
-        if (!res.crtc_id_ptr) die("calloc crtc ids");
-    }
-    if (res.count_connectors) {
-        res.connector_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_connectors, sizeof(uint32_t));
-        if (!res.connector_id_ptr) die("calloc connector ids");
-    }
-    if (res.count_encoders) {
-        res.encoder_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_encoders, sizeof(uint32_t));
-        if (!res.encoder_id_ptr) die("calloc encoder ids");
-    }
-    if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
-        die("DRM_IOCTL_MODE_GETRESOURCES(ids)");
-    }
+    errno = EAGAIN;
+    die("DRM_IOCTL_MODE_GETRESOURCES(retry limit)");
     return res;
 }
 
@@ -65,32 +87,48 @@ static void free_resources(struct drm_mode_card_res *res)
     free((void *)(uintptr_t)res->crtc_id_ptr);
     free((void *)(uintptr_t)res->connector_id_ptr);
     free((void *)(uintptr_t)res->encoder_id_ptr);
+    memset(res, 0, sizeof(*res));
 }
 
 static struct drm_mode_get_connector get_connector(int fd, uint32_t id)
 {
     struct drm_mode_get_connector conn;
-    memset(&conn, 0, sizeof(conn));
-    conn.connector_id = id;
-    if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
-        if (errno != EFAULT && errno != ENOSPC) die("DRM_IOCTL_MODE_GETCONNECTOR(counts)");
+    for (int attempt = 0; attempt < DRM_QUERY_MAX_RETRIES; attempt++) {
+        memset(&conn, 0, sizeof(conn));
+        conn.connector_id = id;
+        if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
+            if (errno != EFAULT && errno != ENOSPC) die("DRM_IOCTL_MODE_GETCONNECTOR(counts)");
+        }
+        uint32_t alloc_modes = conn.count_modes;
+        uint32_t alloc_props = conn.count_props;
+        uint32_t alloc_encoders = conn.count_encoders;
+        if (alloc_modes) {
+            conn.modes_ptr = (uint64_t)(uintptr_t)calloc(alloc_modes, sizeof(struct drm_mode_modeinfo));
+            if (!conn.modes_ptr) die("calloc modes");
+        }
+        if (alloc_props) {
+            conn.props_ptr = (uint64_t)(uintptr_t)calloc(alloc_props, sizeof(uint32_t));
+            conn.prop_values_ptr = (uint64_t)(uintptr_t)calloc(alloc_props, sizeof(uint64_t));
+            if (!conn.props_ptr || !conn.prop_values_ptr) die("calloc props");
+        }
+        if (alloc_encoders) {
+            conn.encoders_ptr = (uint64_t)(uintptr_t)calloc(alloc_encoders, sizeof(uint32_t));
+            if (!conn.encoders_ptr) die("calloc connector encoders");
+        }
+        if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
+            free_connector(&conn);
+            if (errno == EFAULT || errno == ENOSPC) continue;
+            die("DRM_IOCTL_MODE_GETCONNECTOR(data)");
+        }
+        if (conn.count_modes <= alloc_modes &&
+            conn.count_props <= alloc_props &&
+            conn.count_encoders <= alloc_encoders) {
+            return conn;
+        }
+        free_connector(&conn);
     }
-    if (conn.count_modes) {
-        conn.modes_ptr = (uint64_t)(uintptr_t)calloc(conn.count_modes, sizeof(struct drm_mode_modeinfo));
-        if (!conn.modes_ptr) die("calloc modes");
-    }
-    if (conn.count_props) {
-        conn.props_ptr = (uint64_t)(uintptr_t)calloc(conn.count_props, sizeof(uint32_t));
-        conn.prop_values_ptr = (uint64_t)(uintptr_t)calloc(conn.count_props, sizeof(uint64_t));
-        if (!conn.props_ptr || !conn.prop_values_ptr) die("calloc props");
-    }
-    if (conn.count_encoders) {
-        conn.encoders_ptr = (uint64_t)(uintptr_t)calloc(conn.count_encoders, sizeof(uint32_t));
-        if (!conn.encoders_ptr) die("calloc connector encoders");
-    }
-    if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
-        die("DRM_IOCTL_MODE_GETCONNECTOR(data)");
-    }
+    errno = EAGAIN;
+    die("DRM_IOCTL_MODE_GETCONNECTOR(retry limit)");
     return conn;
 }
 
@@ -100,6 +138,7 @@ static void free_connector(struct drm_mode_get_connector *conn)
     free((void *)(uintptr_t)conn->props_ptr);
     free((void *)(uintptr_t)conn->prop_values_ptr);
     free((void *)(uintptr_t)conn->encoders_ptr);
+    memset(conn, 0, sizeof(*conn));
 }
 
 static void print_connector(int fd, uint32_t id)

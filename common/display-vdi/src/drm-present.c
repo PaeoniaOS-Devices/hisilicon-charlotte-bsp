@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 UniOHOS Contributors
+// Copyright (c) 2026 PaeoniaOS Contributors
 
 #include "drm-present.h"
 
@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef DRM_MODE_CONNECTED
@@ -22,6 +23,7 @@
 #endif
 
 #define DRM_PRESENT_MAX_BUFFERS 16U
+#define DRM_QUERY_MAX_RETRIES 5
 
 struct drm_present {
     int fd;
@@ -35,6 +37,7 @@ struct drm_present {
     uint32_t *connectors;
     uint32_t connector_count;
     uint32_t current_fb;
+    uint32_t pending_fb;
     uint64_t sequence;
     struct drm_present_buffer buffers[DRM_PRESENT_MAX_BUFFERS];
     size_t buffer_count;
@@ -55,32 +58,47 @@ static int xioctl(int fd, unsigned long request, void *arg)
     return rc;
 }
 
+static void free_resources(struct drm_mode_card_res *res);
+static void free_connector(struct drm_mode_get_connector *conn);
+
 static struct drm_mode_card_res get_resources(int fd)
 {
     struct drm_mode_card_res res;
+    for (int attempt = 0; attempt < DRM_QUERY_MAX_RETRIES; attempt++) {
+        memset(&res, 0, sizeof(res));
+        if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0 &&
+            errno != EFAULT && errno != ENOSPC) {
+            memset(&res, 0, sizeof(res));
+            return res;
+        }
+        uint32_t alloc_fbs = res.count_fbs;
+        uint32_t alloc_crtcs = res.count_crtcs;
+        uint32_t alloc_connectors = res.count_connectors;
+        uint32_t alloc_encoders = res.count_encoders;
+        if (alloc_fbs) res.fb_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_fbs, sizeof(uint32_t));
+        if (alloc_crtcs) res.crtc_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_crtcs, sizeof(uint32_t));
+        if (alloc_connectors) res.connector_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_connectors, sizeof(uint32_t));
+        if (alloc_encoders) res.encoder_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_encoders, sizeof(uint32_t));
+        if ((alloc_fbs && !res.fb_id_ptr) || (alloc_crtcs && !res.crtc_id_ptr) ||
+            (alloc_connectors && !res.connector_id_ptr) || (alloc_encoders && !res.encoder_id_ptr)) {
+            free_resources(&res);
+            return res;
+        }
+        if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
+            free_resources(&res);
+            if (errno == EFAULT || errno == ENOSPC) continue;
+            return res;
+        }
+        if (res.count_fbs <= alloc_fbs &&
+            res.count_crtcs <= alloc_crtcs &&
+            res.count_connectors <= alloc_connectors &&
+            res.count_encoders <= alloc_encoders) {
+            return res;
+        }
+        free_resources(&res);
+    }
     memset(&res, 0, sizeof(res));
-    if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0 &&
-        errno != EFAULT && errno != ENOSPC) return res;
-    if (res.count_fbs) res.fb_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_fbs, sizeof(uint32_t));
-    if (res.count_crtcs) res.crtc_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_crtcs, sizeof(uint32_t));
-    if (res.count_connectors) res.connector_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_connectors, sizeof(uint32_t));
-    if (res.count_encoders) res.encoder_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_encoders, sizeof(uint32_t));
-    if ((res.count_fbs && !res.fb_id_ptr) || (res.count_crtcs && !res.crtc_id_ptr) ||
-        (res.count_connectors && !res.connector_id_ptr) || (res.count_encoders && !res.encoder_id_ptr)) {
-        free((void *)(uintptr_t)res.fb_id_ptr);
-        free((void *)(uintptr_t)res.crtc_id_ptr);
-        free((void *)(uintptr_t)res.connector_id_ptr);
-        free((void *)(uintptr_t)res.encoder_id_ptr);
-        memset(&res, 0, sizeof(res));
-        return res;
-    }
-    if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
-        free((void *)(uintptr_t)res.fb_id_ptr);
-        free((void *)(uintptr_t)res.crtc_id_ptr);
-        free((void *)(uintptr_t)res.connector_id_ptr);
-        free((void *)(uintptr_t)res.encoder_id_ptr);
-        memset(&res, 0, sizeof(res));
-    }
+    errno = EAGAIN;
     return res;
 }
 
@@ -90,37 +108,49 @@ static void free_resources(struct drm_mode_card_res *res)
     free((void *)(uintptr_t)res->crtc_id_ptr);
     free((void *)(uintptr_t)res->connector_id_ptr);
     free((void *)(uintptr_t)res->encoder_id_ptr);
+    memset(res, 0, sizeof(*res));
 }
 
 static struct drm_mode_get_connector get_connector(int fd, uint32_t id)
 {
     struct drm_mode_get_connector conn;
+    for (int attempt = 0; attempt < DRM_QUERY_MAX_RETRIES; attempt++) {
+        memset(&conn, 0, sizeof(conn));
+        conn.connector_id = id;
+        if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0 &&
+            errno != EFAULT && errno != ENOSPC) {
+            memset(&conn, 0, sizeof(conn));
+            return conn;
+        }
+        uint32_t alloc_modes = conn.count_modes;
+        uint32_t alloc_props = conn.count_props;
+        uint32_t alloc_encoders = conn.count_encoders;
+        if (alloc_modes) conn.modes_ptr = (uint64_t)(uintptr_t)calloc(alloc_modes, sizeof(struct drm_mode_modeinfo));
+        if (alloc_props) {
+            conn.props_ptr = (uint64_t)(uintptr_t)calloc(alloc_props, sizeof(uint32_t));
+            conn.prop_values_ptr = (uint64_t)(uintptr_t)calloc(alloc_props, sizeof(uint64_t));
+        }
+        if (alloc_encoders) conn.encoders_ptr = (uint64_t)(uintptr_t)calloc(alloc_encoders, sizeof(uint32_t));
+        if ((alloc_modes && !conn.modes_ptr) ||
+            (alloc_props && (!conn.props_ptr || !conn.prop_values_ptr)) ||
+            (alloc_encoders && !conn.encoders_ptr)) {
+            free_connector(&conn);
+            return conn;
+        }
+        if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
+            free_connector(&conn);
+            if (errno == EFAULT || errno == ENOSPC) continue;
+            return conn;
+        }
+        if (conn.count_modes <= alloc_modes &&
+            conn.count_props <= alloc_props &&
+            conn.count_encoders <= alloc_encoders) {
+            return conn;
+        }
+        free_connector(&conn);
+    }
     memset(&conn, 0, sizeof(conn));
-    conn.connector_id = id;
-    if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0 &&
-        errno != EFAULT && errno != ENOSPC) return conn;
-    if (conn.count_modes) conn.modes_ptr = (uint64_t)(uintptr_t)calloc(conn.count_modes, sizeof(struct drm_mode_modeinfo));
-    if (conn.count_props) {
-        conn.props_ptr = (uint64_t)(uintptr_t)calloc(conn.count_props, sizeof(uint32_t));
-        conn.prop_values_ptr = (uint64_t)(uintptr_t)calloc(conn.count_props, sizeof(uint64_t));
-    }
-    if (conn.count_encoders) conn.encoders_ptr = (uint64_t)(uintptr_t)calloc(conn.count_encoders, sizeof(uint32_t));
-    if ((conn.count_modes && !conn.modes_ptr) || (conn.count_props && (!conn.props_ptr || !conn.prop_values_ptr)) ||
-        (conn.count_encoders && !conn.encoders_ptr)) {
-        free((void *)(uintptr_t)conn.modes_ptr);
-        free((void *)(uintptr_t)conn.props_ptr);
-        free((void *)(uintptr_t)conn.prop_values_ptr);
-        free((void *)(uintptr_t)conn.encoders_ptr);
-        memset(&conn, 0, sizeof(conn));
-        return conn;
-    }
-    if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
-        free((void *)(uintptr_t)conn.modes_ptr);
-        free((void *)(uintptr_t)conn.props_ptr);
-        free((void *)(uintptr_t)conn.prop_values_ptr);
-        free((void *)(uintptr_t)conn.encoders_ptr);
-        memset(&conn, 0, sizeof(conn));
-    }
+    errno = EAGAIN;
     return conn;
 }
 
@@ -130,12 +160,16 @@ static void free_connector(struct drm_mode_get_connector *conn)
     free((void *)(uintptr_t)conn->props_ptr);
     free((void *)(uintptr_t)conn->prop_values_ptr);
     free((void *)(uintptr_t)conn->encoders_ptr);
+    memset(conn, 0, sizeof(*conn));
 }
 
 static int find_active(struct drm_present *present)
 {
     struct drm_mode_card_res res = get_resources(present->fd);
-    if (!res.connector_id_ptr) return -1;
+    if (!res.connector_id_ptr || res.count_connectors == 0) {
+        free_resources(&res);
+        return -1;
+    }
     present->connectors = calloc(res.count_connectors, sizeof(uint32_t));
     if (!present->connectors) {
         free_resources(&res);
@@ -192,20 +226,59 @@ static int set_crtc(struct drm_present *present, uint32_t fb)
     return xioctl(present->fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
 }
 
+static int64_t monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0) return -1;
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static int wait_flip(struct drm_present *present, uint64_t sequence)
 {
-    struct pollfd pfd = { .fd = present->fd, .events = POLLIN };
-    int rc = poll(&pfd, 1, 3000);
-    if (rc <= 0) return -1;
-    unsigned char data[256];
-    ssize_t got = read(present->fd, data, sizeof(data));
-    if (got < (ssize_t)sizeof(struct drm_event_local)) return -1;
-    struct drm_event_local *event = (struct drm_event_local *)data;
-    while ((unsigned char *)event < data + got) {
-        if (event->type == DRM_EVENT_FLIP_COMPLETE && event->sequence == sequence) return 0;
-        event = (struct drm_event_local *)((unsigned char *)event + event->length);
+    int64_t now = monotonic_ms();
+    int64_t deadline = (now >= 0) ? (now + 3000) : -1;
+    for (;;) {
+        int timeout_ms = 3000;
+        if (deadline >= 0) {
+            now = monotonic_ms();
+            if (now < 0 || now >= deadline) return -1;
+            timeout_ms = (int)(deadline - now);
+        }
+        struct pollfd pfd = { .fd = present->fd, .events = POLLIN };
+        int rc = poll(&pfd, 1, timeout_ms);
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (rc == 0) return -1;
+
+        unsigned char data[256];
+        ssize_t got;
+        do {
+            got = read(present->fd, data, sizeof(data));
+        } while (got < 0 && errno == EINTR);
+        if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        if (got < (ssize_t)sizeof(struct drm_event_local)) return -1;
+
+        size_t offset = 0;
+        size_t total = (size_t)got;
+        while (offset < total) {
+            size_t remaining = total - offset;
+            if (remaining < sizeof(struct drm_event_local)) return -1;
+            struct drm_event_local event;
+            memcpy(&event, data + offset, sizeof(event));
+            if (event.length < sizeof(struct drm_event_local) ||
+                event.length > remaining) {
+                return -1;
+            }
+            if (event.type == DRM_EVENT_FLIP_COMPLETE &&
+                event.sequence == sequence) {
+                return 0;
+            }
+            offset += event.length;
+        }
+        if (deadline < 0) return -1;
     }
-    return -1;
 }
 
 static int ensure_fb(struct drm_present *present, struct drm_present_buffer *buffer)
@@ -322,7 +395,7 @@ int drm_present_import_fd(struct drm_present *present, int fd,
     if (buffer == NULL) return -1;
     if (fourcc == 0) fourcc = DRM_FORMAT_XRGB8888;
     memset(buffer, 0, sizeof(*buffer));
-    buffer->dma_fd = dup(fd);
+    buffer->dma_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (buffer->dma_fd < 0) return -1;
     buffer->width = width;
     buffer->height = height;
@@ -351,12 +424,13 @@ fail:
 int drm_present_submit(struct drm_present *present, struct drm_present_buffer *buffer)
 {
     if (present == NULL || buffer == NULL || buffer->gem == 0) return -1;
-    if (present->current_fb == buffer->fb && buffer->fb != 0) return 0;
+    if (present->current_fb == buffer->fb && buffer->fb != 0 && present->pending_fb == 0) return 0;
     if (ensure_fb(present, buffer) < 0) return -1;
     if (present->current_fb == 0) {
         if (set_crtc(present, buffer->fb) < 0) return -1;
         present->changed = 1;
         present->current_fb = buffer->fb;
+        present->pending_fb = 0;
         return 0;
     }
     present->sequence++;
@@ -367,8 +441,13 @@ int drm_present_submit(struct drm_present *present, struct drm_present_buffer *b
     flip.flags = DRM_MODE_PAGE_FLIP_EVENT;
     flip.user_data = present->sequence;
     if (xioctl(present->fd, DRM_IOCTL_MODE_PAGE_FLIP, &flip) < 0) return -1;
-    if (wait_flip(present, present->sequence) < 0) return -1;
+    if (wait_flip(present, present->sequence) < 0) {
+        /* PAGE_FLIP was accepted by the kernel; keep buffer alive until CRTC moves on. */
+        present->pending_fb = buffer->fb;
+        return -1;
+    }
     present->current_fb = buffer->fb;
+    present->pending_fb = 0;
     return 0;
 }
 
@@ -411,7 +490,8 @@ static void destroy_buffer(struct drm_present *present, struct drm_present_buffe
 int drm_present_release(struct drm_present *present, struct drm_present_buffer *buffer)
 {
     if (present == NULL || buffer == NULL) return -1;
-    if (buffer->fb != 0 && buffer->fb == present->current_fb) return -1;
+    if (buffer->fb != 0 &&
+        (buffer->fb == present->current_fb || buffer->fb == present->pending_fb)) return -1;
     size_t index = (size_t)(buffer - present->buffers);
     if (index >= present->buffer_count) return -1;
     destroy_buffer(present, buffer);
@@ -435,6 +515,7 @@ void drm_present_close(struct drm_present *present)
         if (set_crtc(present, present->original_fb) == 0) {
             present->changed = 0;
             present->current_fb = 0;
+            present->pending_fb = 0;
         } else {
             fprintf(stderr, "DRM_PRESENT_RESTORE_FAIL errno=%d err=%s\n",
                     errno, strerror(errno));
@@ -442,9 +523,20 @@ void drm_present_close(struct drm_present *present)
     }
     for (size_t i = 0; i < present->buffer_count; i++) {
         if (!present->buffers[i].used) continue;
-        if (present->changed && present->buffers[i].fb == present->current_fb) {
+        if (present->changed &&
+            (present->buffers[i].fb == present->current_fb ||
+             present->buffers[i].fb == present->pending_fb)) {
             fprintf(stderr, "DRM_PRESENT_KEEP_CURRENT fb=%u\n",
                     present->buffers[i].fb);
+            /* Still release process-local mapping and fd; skip RMFB/DESTROY_DUMB. */
+            if (present->buffers[i].map) {
+                munmap(present->buffers[i].map, present->buffers[i].size);
+                present->buffers[i].map = NULL;
+            }
+            if (present->buffers[i].dma_fd >= 0) {
+                close(present->buffers[i].dma_fd);
+                present->buffers[i].dma_fd = -1;
+            }
             continue;
         }
         destroy_buffer(present, &present->buffers[i]);

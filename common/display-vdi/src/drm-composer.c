@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 UniOHOS Contributors
+// Copyright (c) 2026 PaeoniaOS Contributors
 
 #include "drm-present.h"
 #include "drm-present-protocol.h"
@@ -24,8 +24,6 @@ static void on_signal(int signo)
 {
     (void)signo;
     stop_requested = 1;
-    if (g_listen_fd >= 0) close(g_listen_fd);
-    g_listen_fd = -1;
 }
 
 static int send_all(int fd, const void *data, size_t size)
@@ -47,7 +45,8 @@ static int receive_request(int fd, struct drm_present_request *request)
         .iov_base = request,
         .iov_len = sizeof(*request),
     };
-    char control[CMSG_SPACE(sizeof(int))];
+    /* Space for multiple fds so overflow attempts are detected and closed cleanly. */
+    char control[CMSG_SPACE(sizeof(int) * 8)];
     memset(control, 0, sizeof(control));
     struct msghdr message;
     memset(&message, 0, sizeof(message));
@@ -58,23 +57,48 @@ static int receive_request(int fd, struct drm_present_request *request)
 
     ssize_t got;
     do {
-        got = recvmsg(fd, &message, 0);
-    } while (got < 0 && errno == EINTR);
-    if (got != (ssize_t)sizeof(*request)) return -1;
+        got = recvmsg(fd, &message, MSG_CMSG_CLOEXEC);
+    } while (got < 0 && errno == EINTR && !stop_requested);
+    if (got < 0) return -1;
 
     int received_fd = -1;
-    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&message);
-    while (cmsg != NULL) {
-        if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS &&
-            cmsg->cmsg_len >= CMSG_LEN(sizeof(int))) {
-            int candidate;
-            memcpy(&candidate, CMSG_DATA(cmsg), sizeof(candidate));
-            if (received_fd >= 0) close(candidate);
-            else received_fd = candidate;
+    int error = (got != (ssize_t)sizeof(*request)) ||
+                ((message.msg_flags & MSG_CTRUNC) != 0);
+    for (struct cmsghdr *cmsg = CMSG_FIRSTHDR(&message);
+         cmsg != NULL;
+         cmsg = CMSG_NXTHDR(&message, cmsg)) {
+        if (cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS) {
+            continue;
         }
-        cmsg = CMSG_NXTHDR(&message, cmsg);
+        if (cmsg->cmsg_len < CMSG_LEN(0)) {
+            error = 1;
+            continue;
+        }
+        size_t payload = cmsg->cmsg_len - CMSG_LEN(0);
+        if ((payload % sizeof(int)) != 0) {
+            error = 1;
+        }
+        size_t nfds = payload / sizeof(int);
+        const unsigned char *data = CMSG_DATA(cmsg);
+        for (size_t i = 0; i < nfds; i++) {
+            int candidate = -1;
+            memcpy(&candidate, data + i * sizeof(int), sizeof(candidate));
+            if (candidate < 0) {
+                error = 1;
+                continue;
+            }
+            if (received_fd >= 0 || error) {
+                close(candidate);
+                error = 1;
+            } else {
+                received_fd = candidate;
+            }
+        }
     }
-    if (received_fd < 0) return -1;
+    if (error || received_fd < 0) {
+        if (received_fd >= 0) close(received_fd);
+        return -1;
+    }
     return received_fd;
 }
 

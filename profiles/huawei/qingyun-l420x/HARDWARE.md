@@ -9,7 +9,7 @@
 | SoC & Boot Chain | HiSilicon `Kirin 9000C` (Qingyun L420x PC) | `Working` | Stock UOS `5.10.97-arm64-desktop-full` kernel and DTB boot the OpenHarmony userland. |
 | Debug & Shell | Ethernet SSH/SCP and `HDC` | `Working` | Ethernet SSH/SCP is the primary debug path. `HDC` has been exercised, but the host session can become stale and may need a reconnect. |
 | Display & Rendering | Internal panel / DRM-KMS / CPU rendering | `In Progress` | DRM/KMS scanout, dumb buffers, PRIME and page flip work; the CPU software desktop renders live frames. Native OpenHarmony desktop is blocked at SA10 visibility. |
-| Storage & Partitions | Internal SSD / UOS root and `/data` | `Working` | UOS root and `/data` are preserved. The OpenHarmony data image lives on the dedicated `/dev/sdd7` data area; GPT, ESP and partition tables are unchanged. |
+| Storage & Partitions | Internal SSD / UOS root and `/data` | `Working` | UOS root and `/data` are preserved. The OpenHarmony data image lives on the dedicated `/dev/sdd7` data area (factory UOS partition example); GPT, ESP and partition tables are unchanged. |
 | Keyboard & Touchpad | Built-in laptop keyboard and touchpad | `Planned` | No input HAL or keymap source is included in this drop. |
 | Audio | Speakers / microphone / 3.5 mm jack | `Planned` | No audio routing or codec source is included in this drop. |
 | Connectivity | Ethernet / Wi-Fi / Bluetooth | `In Progress` | Ethernet debug transport works. Wi-Fi and Bluetooth are planned. |

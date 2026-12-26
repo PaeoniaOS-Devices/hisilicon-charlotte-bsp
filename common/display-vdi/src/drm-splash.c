@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright (c) 2026 UniOHOS Contributors
+// Copyright (c) 2026 PaeoniaOS Contributors
 
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
@@ -51,28 +51,52 @@ static int xioctl(int fd, unsigned long request, void *arg)
     return rc;
 }
 
+#define DRM_QUERY_MAX_RETRIES 5
+
+static void free_resources(struct drm_mode_card_res *res);
+static void free_connector(struct drm_mode_get_connector *conn);
+
 static struct drm_mode_card_res get_resources(void)
 {
     struct drm_mode_card_res res;
+    for (int attempt = 0; attempt < DRM_QUERY_MAX_RETRIES; attempt++) {
+        memset(&res, 0, sizeof(res));
+        if (xioctl(g_fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0 &&
+            errno != EFAULT && errno != ENOSPC) {
+            fprintf(stderr, "GETRESOURCES counts: %s\n", strerror(errno));
+            memset(&res, 0, sizeof(res));
+            return res;
+        }
+        uint32_t alloc_fbs = res.count_fbs;
+        uint32_t alloc_crtcs = res.count_crtcs;
+        uint32_t alloc_connectors = res.count_connectors;
+        uint32_t alloc_encoders = res.count_encoders;
+        if (alloc_fbs) res.fb_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_fbs, sizeof(uint32_t));
+        if (alloc_crtcs) res.crtc_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_crtcs, sizeof(uint32_t));
+        if (alloc_connectors) res.connector_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_connectors, sizeof(uint32_t));
+        if (alloc_encoders) res.encoder_id_ptr = (uint64_t)(uintptr_t)calloc(alloc_encoders, sizeof(uint32_t));
+        if ((alloc_fbs && !res.fb_id_ptr) || (alloc_crtcs && !res.crtc_id_ptr) ||
+            (alloc_connectors && !res.connector_id_ptr) || (alloc_encoders && !res.encoder_id_ptr)) {
+            fprintf(stderr, "calloc resources failed\n");
+            free_resources(&res);
+            return res;
+        }
+        if (xioctl(g_fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
+            free_resources(&res);
+            if (errno == EFAULT || errno == ENOSPC) continue;
+            fprintf(stderr, "GETRESOURCES ids: %s\n", strerror(errno));
+            return res;
+        }
+        if (res.count_fbs <= alloc_fbs &&
+            res.count_crtcs <= alloc_crtcs &&
+            res.count_connectors <= alloc_connectors &&
+            res.count_encoders <= alloc_encoders) {
+            return res;
+        }
+        free_resources(&res);
+    }
+    fprintf(stderr, "GETRESOURCES retry limit reached\n");
     memset(&res, 0, sizeof(res));
-    if (xioctl(g_fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0 &&
-        errno != EFAULT && errno != ENOSPC) {
-        fprintf(stderr, "GETRESOURCES counts: %s\n", strerror(errno));
-        exit(1);
-    }
-    if (res.count_fbs) res.fb_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_fbs, sizeof(uint32_t));
-    if (res.count_crtcs) res.crtc_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_crtcs, sizeof(uint32_t));
-    if (res.count_connectors) res.connector_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_connectors, sizeof(uint32_t));
-    if (res.count_encoders) res.encoder_id_ptr = (uint64_t)(uintptr_t)calloc(res.count_encoders, sizeof(uint32_t));
-    if ((res.count_fbs && !res.fb_id_ptr) || (res.count_crtcs && !res.crtc_id_ptr) ||
-        (res.count_connectors && !res.connector_id_ptr) || (res.count_encoders && !res.encoder_id_ptr)) {
-        fprintf(stderr, "calloc resources failed\n");
-        exit(1);
-    }
-    if (xioctl(g_fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
-        fprintf(stderr, "GETRESOURCES ids: %s\n", strerror(errno));
-        exit(1);
-    }
     return res;
 }
 
@@ -82,33 +106,52 @@ static void free_resources(struct drm_mode_card_res *res)
     free((void *)(uintptr_t)res->crtc_id_ptr);
     free((void *)(uintptr_t)res->connector_id_ptr);
     free((void *)(uintptr_t)res->encoder_id_ptr);
+    memset(res, 0, sizeof(*res));
 }
 
 static struct drm_mode_get_connector get_connector(uint32_t id)
 {
     struct drm_mode_get_connector conn;
+    for (int attempt = 0; attempt < DRM_QUERY_MAX_RETRIES; attempt++) {
+        memset(&conn, 0, sizeof(conn));
+        conn.connector_id = id;
+        if (xioctl(g_fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0 &&
+            errno != EFAULT && errno != ENOSPC) {
+            fprintf(stderr, "GETCONNECTOR counts: %s\n", strerror(errno));
+            memset(&conn, 0, sizeof(conn));
+            return conn;
+        }
+        uint32_t alloc_modes = conn.count_modes;
+        uint32_t alloc_props = conn.count_props;
+        uint32_t alloc_encoders = conn.count_encoders;
+        if (alloc_modes) conn.modes_ptr = (uint64_t)(uintptr_t)calloc(alloc_modes, sizeof(struct drm_mode_modeinfo));
+        if (alloc_props) {
+            conn.props_ptr = (uint64_t)(uintptr_t)calloc(alloc_props, sizeof(uint32_t));
+            conn.prop_values_ptr = (uint64_t)(uintptr_t)calloc(alloc_props, sizeof(uint64_t));
+        }
+        if (alloc_encoders) conn.encoders_ptr = (uint64_t)(uintptr_t)calloc(alloc_encoders, sizeof(uint32_t));
+        if ((alloc_modes && !conn.modes_ptr) ||
+            (alloc_props && (!conn.props_ptr || !conn.prop_values_ptr)) ||
+            (alloc_encoders && !conn.encoders_ptr)) {
+            fprintf(stderr, "calloc connector failed\n");
+            free_connector(&conn);
+            return conn;
+        }
+        if (xioctl(g_fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
+            free_connector(&conn);
+            if (errno == EFAULT || errno == ENOSPC) continue;
+            fprintf(stderr, "GETCONNECTOR data: %s\n", strerror(errno));
+            return conn;
+        }
+        if (conn.count_modes <= alloc_modes &&
+            conn.count_props <= alloc_props &&
+            conn.count_encoders <= alloc_encoders) {
+            return conn;
+        }
+        free_connector(&conn);
+    }
+    fprintf(stderr, "GETCONNECTOR retry limit reached\n");
     memset(&conn, 0, sizeof(conn));
-    conn.connector_id = id;
-    if (xioctl(g_fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0 &&
-        errno != EFAULT && errno != ENOSPC) {
-        fprintf(stderr, "GETCONNECTOR counts: %s\n", strerror(errno));
-        exit(1);
-    }
-    if (conn.count_modes) conn.modes_ptr = (uint64_t)(uintptr_t)calloc(conn.count_modes, sizeof(struct drm_mode_modeinfo));
-    if (conn.count_props) {
-        conn.props_ptr = (uint64_t)(uintptr_t)calloc(conn.count_props, sizeof(uint32_t));
-        conn.prop_values_ptr = (uint64_t)(uintptr_t)calloc(conn.count_props, sizeof(uint64_t));
-    }
-    if (conn.count_encoders) conn.encoders_ptr = (uint64_t)(uintptr_t)calloc(conn.count_encoders, sizeof(uint32_t));
-    if ((conn.count_modes && !conn.modes_ptr) || (conn.count_props && (!conn.props_ptr || !conn.prop_values_ptr)) ||
-        (conn.count_encoders && !conn.encoders_ptr)) {
-        fprintf(stderr, "calloc connector failed\n");
-        exit(1);
-    }
-    if (xioctl(g_fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) {
-        fprintf(stderr, "GETCONNECTOR data: %s\n", strerror(errno));
-        exit(1);
-    }
     return conn;
 }
 
@@ -118,15 +161,23 @@ static void free_connector(struct drm_mode_get_connector *conn)
     free((void *)(uintptr_t)conn->props_ptr);
     free((void *)(uintptr_t)conn->prop_values_ptr);
     free((void *)(uintptr_t)conn->encoders_ptr);
+    memset(conn, 0, sizeof(*conn));
 }
 
 static uint32_t find_active(uint32_t *primary)
 {
     struct drm_mode_card_res res = get_resources();
+    if (!res.connector_id_ptr || res.count_connectors == 0) {
+        free_resources(&res);
+        return 0;
+    }
     uint32_t *ids = (uint32_t *)(uintptr_t)res.connector_id_ptr;
     uint32_t crtc_id = 0;
     g_connectors = calloc(res.count_connectors, sizeof(uint32_t));
-    if (!g_connectors) exit(1);
+    if (!g_connectors) {
+        free_resources(&res);
+        return 0;
+    }
     for (uint32_t i = 0; i < res.count_connectors; i++) {
         struct drm_mode_get_connector conn = get_connector(ids[i]);
         if (conn.connection != DRM_MODE_CONNECTED || !conn.encoder_id) {
@@ -285,6 +336,7 @@ int main(int argc, char **argv)
     size_t done = 0;
     while (done < need) {
         ssize_t got = read(input, g_map + done, need - done);
+        if (got < 0 && errno == EINTR) continue;
         if (got <= 0) {
             fprintf(stderr, "read splash at %zu: %s\n", done, got < 0 ? strerror(errno) : "short file");
             close(input);

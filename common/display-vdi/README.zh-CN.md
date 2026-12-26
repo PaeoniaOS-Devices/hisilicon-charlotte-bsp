@@ -12,7 +12,7 @@ UOS 5.10.97 arm64 原厂内核的华为擎云 L420x。
 | `src/drm-present.c`、`src/drm-present.h` | 最小 DRM/KMS dumb-buffer、PRIME 与 page-flip 辅助层，供 CPU 渲染工具使用。 |
 | `src/drm-buffer-alloc.c`、`src/drm-buffer-alloc.h` | 基于 DRM dumb-buffer 的 OpenHarmony `BufferHandle` 分配辅助。 |
 | `src/drm-query.c` | 只读的连接器、CRTC 与显示模式清点工具。 |
-| `src/drm-composer.c` | 占用 `/dev/dri/card0` 的小型用户态合成器，通过 Unix socket 提供帧请求。 |
+| `src/drm-composer.c`、`src/drm-present-protocol.h` | 占用 `/dev/dri/card0` 的小型用户态合成器，通过 Unix socket 提供帧请求，及其协议头文件。 |
 | `src/drm-splash.c` | 用于早期显示验证的原始 XRGB 启动画面呈现工具。 |
 | `src/sw-desktop.c` | CPU 光栅化的分层桌面演示，使用 page flip；不依赖 GPU、HVGR 或 HDF。 |
 | `src/display-buffer-bridge.c` | 对原厂 display-buffer VDI 的有界包装，仅替换分配、mmap 与释放槽位为 DRM dumb-buffer/PRIME 操作。 |
