@@ -32,7 +32,7 @@
  * only when resolved via dlsym and matching stock_vtable[slot]):
  *   slot 14: GetImageLayout(const BH&, ImageLayout&) const    [verified opt fwd]
  *   slot 15: IsSupportAllocPassthrough(const AllocInfo&) const[verified opt fwd]
- *   slot 16: ReAllocMem(const AllocInfo&, const BH&, BH*&) const [verified opt fwd]
+ *   slot 16: ReAllocMem(const AllocInfo&, const BH&, BH*&) const [bridge -5 / opt fwd]
  *   slot 17: CloneDmaBufferHandle(const BH&, BH*&) const      [bridge: -5]
  *   slots 18..31: reserved defensive slots                    [safe stub: -5]
  *
@@ -50,9 +50,13 @@
  * via PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1. Optional slots 9..16 are never
  * dereferenced in stock_vtable unless dlsym confirms the symbol exists, so
  * shorter OH 4.0 vtables (9 slots: 0..8) never trigger out-of-bounds reads.
- * FreeMem/Mmap/Unmap dispatch by handle magic so non-bridge handles created by
- * stock AllocMem are never freed by bridge free(). Destructor slots (0 and 1)
- * never call the stock destructor or operator delete on BridgeVdiObject.
+ * FreeMem/Mmap/Unmap dispatch via a mutex-protected pointer registry of
+ * bridge-allocated handles (the emulated stock layout/magic is still written
+ * for downstream compatibility, but ownership is never guessed from it), so
+ * colliding or non-bridge handles created by stock AllocMem are never freed by
+ * bridge free(). ReAllocMem returns -5 (DISPLAY_NOT_SUPPORT) for registered
+ * bridge handles. Destructor slots (0 and 1) never call the stock destructor or
+ * operator delete on BridgeVdiObject.
  *
  * Boundaries: no kernel change, no HVGR, no baseline change. Loaded only via
  * private mount namespace bind over the vendor VDI path.
@@ -194,6 +198,10 @@ typedef void (*DestroyVdiFunc)(void *);
 
 static pthread_mutex_t g_bridge_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_drm_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_handle_mutex = PTHREAD_MUTEX_INITIALIZER;
+static const BridgeBufferHandle **g_bridge_handles;
+static size_t g_bridge_handle_count;
+static size_t g_bridge_handle_cap;
 static void *g_stock_lib;
 static DestroyVdiFunc g_stock_destroy;
 static void *g_stock_obj;
@@ -231,11 +239,66 @@ static int bridge_is_supported_32bpp_format(int32_t format)
     }
 }
 
+static int bridge_handle_register(const BridgeBufferHandle *h)
+{
+    if (!h) return -1;
+    pthread_mutex_lock(&g_handle_mutex);
+    for (size_t i = 0; i < g_bridge_handle_count; i++) {
+        if (g_bridge_handles[i] == h) {
+            pthread_mutex_unlock(&g_handle_mutex);
+            return 0;
+        }
+    }
+    if (g_bridge_handle_count == g_bridge_handle_cap) {
+        size_t new_cap = (g_bridge_handle_cap == 0U) ? 64U : g_bridge_handle_cap * 2U;
+        if (new_cap < g_bridge_handle_cap ||
+            new_cap > SIZE_MAX / sizeof(*g_bridge_handles)) {
+            pthread_mutex_unlock(&g_handle_mutex);
+            return -1;
+        }
+        const BridgeBufferHandle **grown = (const BridgeBufferHandle **)realloc(
+            g_bridge_handles, new_cap * sizeof(*g_bridge_handles));
+        if (!grown) {
+            pthread_mutex_unlock(&g_handle_mutex);
+            return -1;
+        }
+        g_bridge_handles = grown;
+        g_bridge_handle_cap = new_cap;
+    }
+    g_bridge_handles[g_bridge_handle_count++] = h;
+    pthread_mutex_unlock(&g_handle_mutex);
+    return 0;
+}
+
 static int is_bridge_handle(const BridgeBufferHandle *h)
 {
-    return h != NULL &&
-           h->reserveInts == BRIDGE_PRIV_INTS &&
-           h->reserve[BRIDGE_MAGIC_SLOT] == (int32_t)BRIDGE_PRIV_MAGIC;
+    if (!h) return 0;
+    int found = 0;
+    pthread_mutex_lock(&g_handle_mutex);
+    for (size_t i = 0; i < g_bridge_handle_count; i++) {
+        if (g_bridge_handles[i] == h) {
+            found = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_handle_mutex);
+    return found;
+}
+
+static int bridge_handle_unregister(const BridgeBufferHandle *h)
+{
+    if (!h) return 0;
+    int found = 0;
+    pthread_mutex_lock(&g_handle_mutex);
+    for (size_t i = 0; i < g_bridge_handle_count; i++) {
+        if (g_bridge_handles[i] == h) {
+            g_bridge_handles[i] = g_bridge_handles[--g_bridge_handle_count];
+            found = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_handle_mutex);
+    return found;
 }
 
 static void *verified_stock_slot(BridgeVdiObject *obj, size_t slot);
@@ -328,12 +391,15 @@ static int32_t bridge_AllocMem(void *self, const BridgeAllocInfo *info,
         (void)xioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &del);
         return -1;
     }
-    struct drm_gem_close close_req = { .handle = (uint32_t)dumb.handle, .pad = 0 };
-    (void)xioctl(fd, DRM_IOCTL_GEM_CLOSE, &close_req);
-
     size_t bytes = sizeof(BridgeBufferHandle) + 4U * BRIDGE_PRIV_INTS;
     BridgeBufferHandle *h = (BridgeBufferHandle *)calloc(1, bytes);
-    if (!h) { close(prime.fd); bridge_log("ALLOC_MALLOC", 0, 0); return -1; }
+    if (!h) {
+        close(prime.fd);
+        struct drm_mode_destroy_dumb del = { .handle = (uint32_t)dumb.handle };
+        (void)xioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &del);
+        bridge_log("ALLOC_MALLOC", 0, 0);
+        return -1;
+    }
     h->fd = prime.fd;
     h->width = (int32_t)info->width;
     h->height = (int32_t)info->height;
@@ -347,6 +413,16 @@ static int32_t bridge_AllocMem(void *self, const BridgeAllocInfo *info,
     h->reserveInts = BRIDGE_PRIV_INTS;
     for (int i = 0; i < BRIDGE_PRIV_INTS; i++) h->reserve[i] = -1;
     h->reserve[BRIDGE_MAGIC_SLOT] = (int32_t)BRIDGE_PRIV_MAGIC;
+    if (bridge_handle_register(h) != 0) {
+        close(prime.fd);
+        struct drm_mode_destroy_dumb del = { .handle = (uint32_t)dumb.handle };
+        (void)xioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &del);
+        free(h);
+        bridge_log("ALLOC_REGISTER", 0, 0);
+        return -1;
+    }
+    struct drm_gem_close close_req = { .handle = (uint32_t)dumb.handle, .pad = 0 };
+    (void)xioctl(fd, DRM_IOCTL_GEM_CLOSE, &close_req);
     *out = h;
     fprintf(stderr, "L420X_BRIDGE ALLOC fd=%d %dx%d stride=%d size=%d fmt=%d usage=%llx\n",
             h->fd, h->width, h->height, h->stride, h->size, h->format,
@@ -403,7 +479,7 @@ static int32_t bridge_Unmap(void *self, const BridgeBufferHandle *h)
 static void bridge_FreeMem(void *self, const BridgeBufferHandle *h)
 {
     if (!h) return;
-    if (!is_bridge_handle(h)) {
+    if (!bridge_handle_unregister(h)) {
         BridgeVdiObject *obj = (BridgeVdiObject *)self;
         if (obj && obj->stock_obj) {
             typedef void (*fn_t)(void *, const BridgeBufferHandle *);
@@ -553,6 +629,9 @@ static int32_t bridge_ReAllocMem(void *self, const BridgeAllocInfo *info,
                                  const BridgeBufferHandle *in_handle,
                                  BridgeBufferHandle **out_handle)
 {
+    if (is_bridge_handle(in_handle)) {
+        return BRIDGE_NOT_SUPPORT;
+    }
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeAllocInfo *,

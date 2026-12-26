@@ -66,12 +66,16 @@ make CC=gcc AR=ar
   为常规文件、无组/其他用户写权限且属主可信（root 进程强制要求 `uid=0`；非
   root 测试进程默认同时接受 `geteuid()`，设
   `PAEONIA_BRIDGE_REQUIRE_ROOT_OWNER=1` 可强制要求 `uid=0`），再通过
-  `dlopen("/proc/self/fd/N")` 加载以消除 TOCTOU 竞态。
+  `dlopen("/proc/self/fd/N")` 加载以消除 TOCTOU 竞态（需要运行环境已挂载
+  `/proc`）。
 - 桥接层通过 `dlsym` 与 `stock_vtable[slot]` 交叉校验基础虚表槽位及可选扩展
   槽位 14..16：基础槽位不一致或缺少核心 V1.0 符号时默认 fail-closed 拒绝
   加载；扩展槽位不一致时保持未校验并安全返回 `-5`（`DISPLAY_NOT_SUPPORT`）。
-  `FreeMem`/`Mmap`/`Unmap` 按句柄 magic 分发，确保原厂 `AllocMem` 分配的非
-  bridge 句柄回到已校验的原厂槽位释放，不会误用 bridge 的 `free()`。若原厂
+  `FreeMem`/`Mmap`/`Unmap` 按加锁句柄指针登记表分发（保留仿制原厂布局与
+  magic 仅作下游兼容，不以其判定归属），确保原厂 `AllocMem` 分配的非 bridge
+  句柄或同 magic 碰撞句柄均回到已校验的原厂槽位处理，不会误用 bridge 的
+  `free()`；`ReAllocMem` 收到已登记 bridge 句柄时直接返回 `-5`
+  （`DISPLAY_NOT_SUPPORT`）。若原厂
   库已被 strip 去掉符号，仅在显式设置
   `PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1` 时才跳过缺失符号拦截（已知槽位
   错位仍会被拒绝，且不会盲读可选的 9..16 槽）。

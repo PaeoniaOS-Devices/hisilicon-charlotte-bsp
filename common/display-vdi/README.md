@@ -71,14 +71,20 @@ make CC=gcc AR=ar
   with `O_NOFOLLOW`, validates it via `fstat()` (regular file, no group/other
   write bits, and `root` owner when running as root; non-root test runs also
   accept `geteuid()` unless `PAEONIA_BRIDGE_REQUIRE_ROOT_OWNER=1`), and loads
-  `/proc/self/fd/N` to avoid `stat`-to-`dlopen` TOCTOU races.
+  `/proc/self/fd/N` (requires `/proc` to be mounted at runtime) to avoid
+  `stat`-to-`dlopen` TOCTOU races.
 - Base vtable slots (and optional extension slots 14..16) are cross-checked
   against exported symbols with `dlsym` and `stock_vtable[slot]`. Base slot
   mismatches or missing core V1.0 symbols fail-closed; mismatched extension
   slots remain unverified and safely return `-5` (`DISPLAY_NOT_SUPPORT`).
-  `FreeMem`/`Mmap`/`Unmap` dispatch by handle magic so non-bridge handles
-  allocated by the stock VDI are routed back to verified stock slots rather
-  than passed to bridge `free()`. For stripped vendor libraries without
+  `FreeMem`/`Mmap`/`Unmap` dispatch via a mutex-protected pointer registry of
+  bridge-allocated handles (the emulated stock layout and magic are still
+  written for downstream compatibility, but ownership is never guessed from
+  them), so colliding or non-bridge handles allocated by the stock VDI are
+  routed back to verified stock slots rather than passed to bridge `free()`.
+  `ReAllocMem` returns `-5` (`DISPLAY_NOT_SUPPORT`) for registered bridge
+  handles instead of forwarding them to the stock allocator. For stripped
+  vendor libraries without
   exported symbols, `PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1` explicitly opts
   out of the missing-symbol check (known slot mismatches are still rejected,
   and optional slots 9..16 are never read blindly).
