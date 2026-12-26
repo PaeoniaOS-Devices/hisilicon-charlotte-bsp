@@ -5,10 +5,10 @@
 # The default cross compiler targets aarch64 Linux. Override CC/AR for the
 # toolchain used by your OpenHarmony or Linux build environment.
 
-ifeq ($(origin CC),default)
+ifneq ($(filter default undefined,$(origin CC)),)
 CC := aarch64-linux-gnu-gcc
 endif
-ifeq ($(origin AR),default)
+ifneq ($(filter default undefined,$(origin AR)),)
 AR := aarch64-linux-gnu-ar
 endif
 RM ?= rm -f

@@ -167,11 +167,11 @@ static int validate_frame_request(const struct drm_present_request *request, int
         return -1;
     }
     off_t dmabuf_size = lseek(dmabuf_fd, 0, SEEK_END);
-    if (dmabuf_size >= 0) {
-        (void)lseek(dmabuf_fd, 0, SEEK_SET);
-        if (frame_bytes > (uint64_t)dmabuf_size) {
-            return -1;
-        }
+    if (dmabuf_size < 0 || lseek(dmabuf_fd, 0, SEEK_SET) < 0) {
+        return -1;
+    }
+    if (frame_bytes > (uint64_t)dmabuf_size) {
+        return -1;
     }
     return 0;
 }

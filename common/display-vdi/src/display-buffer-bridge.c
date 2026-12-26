@@ -8,16 +8,17 @@
  * buffers on the stock UOS 5.10.97 kernel (no dma_heap, no HDF, no HVGR).
  *
  * Strategy: wrap the stock vendor display-buffer VDI with an explicit
- * BridgeVdiObject struct and an explicit 18-slot vtable matching the
+ * BridgeVdiObject struct and an explicit 32-slot vtable matching the
  * OpenHarmony IDisplayBufferVdi Itanium C++ ABI layout (V1_0 core slots 0..8,
- * optional V1_0/V1_1 metadata slots 9..13, plus 4 optional V1_2/ext slots):
+ * optional V1_0/V1_1 metadata slots 9..13, 4 optional V1_2/ext slots 14..17,
+ * plus safe -5 stubs for slots 18..31):
  *
  *   slot  0: ~IDisplayBufferVdi() complete-object dtor (D1)   [safe no-op]
  *   slot  1: ~IDisplayBufferVdi() deleting dtor (D0)          [safe no-op]
  *   slot  2: AllocMem(const AllocInfo&, BufferHandle*&) const [bridge/fwd non-32bpp]
- *   slot  3: FreeMem(const BufferHandle&) const               [bridge, void]
- *   slot  4: Mmap(const BufferHandle&) const                  [bridge, void *]
- *   slot  5: Unmap(const BufferHandle&) const                 [bridge]
+ *   slot  3: FreeMem(const BufferHandle&) const               [bridge/fwd non-bridge]
+ *   slot  4: Mmap(const BufferHandle&) const                  [bridge/fwd non-bridge]
+ *   slot  5: Unmap(const BufferHandle&) const                 [bridge/fwd non-bridge]
  *   slot  6: FlushCache(const BufferHandle&) const            [verified fwd]
  *   slot  7: InvalidateCache(const BufferHandle&) const       [verified fwd]
  *   slot  8: IsSupportedAlloc(const vec&, vec&) const         [verified fwd]
@@ -28,23 +29,30 @@
  *   slot 13: EraseMetadataKey(const BH&, u32)                 [verified fwd]
  *
  * Optional extension slots (never read blindly from stock_vtable; forwarded
- * only when resolved via dlsym):
- *   slot 14: GetImageLayout(const BH&, ImageLayout&) const    [optional forward]
- *   slot 15: IsSupportAllocPassthrough(const AllocInfo&) const[optional forward]
- *   slot 16: ReAllocMem(const AllocInfo&, const BH&, BH*&) const [optional forward]
+ * only when resolved via dlsym and matching stock_vtable[slot]):
+ *   slot 14: GetImageLayout(const BH&, ImageLayout&) const    [verified opt fwd]
+ *   slot 15: IsSupportAllocPassthrough(const AllocInfo&) const[verified opt fwd]
+ *   slot 16: ReAllocMem(const AllocInfo&, const BH&, BH*&) const [verified opt fwd]
  *   slot 17: CloneDmaBufferHandle(const BH&, BH*&) const      [bridge: -5]
+ *   slots 18..31: reserved defensive slots                    [safe stub: -5]
  *
  * Every forwarding trampoline redirects `this` from BridgeVdiObject to
  * obj->stock_obj so the stock C++ methods never dereference our wrapper as
- * their own object instance. Before loading the stock library, stat() rejects
- * non-regular and world-writable files. Every base slot symbol found via
- * dlsym must match stock_vtable[slot] (fail-closed). Missing symbols in the
- * core V1_0 set (slots 2..8) fail-closed unless opt-in via
- * PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1. Optional slots 9..13 are never
+ * their own object instance. Before loading the stock library, open(O_NOFOLLOW)
+ * + fstat() rejects non-regular, group/world-writable, and untrusted-owner
+ * files, then dlopen() loads "/proc/self/fd/N" to eliminate stat-to-dlopen
+ * TOCTOU races. Root processes strictly require st_uid == 0; non-root test
+ * processes allow st_uid == 0 || st_uid == geteuid() unless
+ * PAEONIA_BRIDGE_REQUIRE_ROOT_OWNER=1 is set. Every base slot symbol found via
+ * dlsym must match stock_vtable[slot] (fail-closed); extension slots 14..16
+ * must likewise match stock_vtable[slot] or stay unverified (returning -5).
+ * Missing symbols in the core V1_0 set (slots 2..8) fail-closed unless opt-in
+ * via PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1. Optional slots 9..16 are never
  * dereferenced in stock_vtable unless dlsym confirms the symbol exists, so
  * shorter OH 4.0 vtables (9 slots: 0..8) never trigger out-of-bounds reads.
- * Destructor slots (0 and 1) never call the stock destructor or operator
- * delete on BridgeVdiObject.
+ * FreeMem/Mmap/Unmap dispatch by handle magic so non-bridge handles created by
+ * stock AllocMem are never freed by bridge free(). Destructor slots (0 and 1)
+ * never call the stock destructor or operator delete on BridgeVdiObject.
  *
  * Boundaries: no kernel change, no HVGR, no baseline change. Loaded only via
  * private mount namespace bind over the vendor VDI path.
@@ -160,9 +168,10 @@ enum {
     VSLOT_CLONE_DMA_BUFFER_HANDLE = 17,
 };
 
-#define BRIDGE_VTABLE_PREFIX_SLOTS 2U /* Itanium ABI: [-2] offset-to-top, [-1] typeinfo */
-#define BRIDGE_VTABLE_MIN_SLOTS    9U /* OH 4.0 IDisplayBufferVdi V1_0 core slots (0..8) */
-#define BRIDGE_VTABLE_SLOTS        18U /* Base/metadata (0..13) + 4 optional ext slots */
+#define BRIDGE_VTABLE_PREFIX_SLOTS 2U  /* Itanium ABI: [-2] offset-to-top, [-1] typeinfo */
+#define BRIDGE_VTABLE_MIN_SLOTS    9U  /* OH 4.0 IDisplayBufferVdi V1_0 core slots (0..8) */
+#define BRIDGE_VTABLE_KNOWN_SLOTS  18U /* Base/metadata (0..13) + 4 optional ext slots */
+#define BRIDGE_VTABLE_SLOTS        32U /* Defensive vtable size; 18..31 use safe -5 stub */
 
 typedef struct {
     void **vptr;
@@ -221,6 +230,15 @@ static int bridge_is_supported_32bpp_format(int32_t format)
         return 0;
     }
 }
+
+static int is_bridge_handle(const BridgeBufferHandle *h)
+{
+    return h != NULL &&
+           h->reserveInts == BRIDGE_PRIV_INTS &&
+           h->reserve[BRIDGE_MAGIC_SLOT] == (int32_t)BRIDGE_PRIV_MAGIC;
+}
+
+static void *verified_stock_slot(BridgeVdiObject *obj, size_t slot);
 
 static int bridge_drm_fd(void)
 {
@@ -338,8 +356,17 @@ static int32_t bridge_AllocMem(void *self, const BridgeAllocInfo *info,
 
 static void *bridge_Mmap(void *self, const BridgeBufferHandle *h)
 {
-    (void)self;
-    if (!h || h->fd < 0 || h->size <= 0) return NULL;
+    if (!h) return NULL;
+    if (!is_bridge_handle(h)) {
+        BridgeVdiObject *obj = (BridgeVdiObject *)self;
+        if (obj && obj->stock_obj) {
+            typedef void *(*fn_t)(void *, const BridgeBufferHandle *);
+            fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_MMAP);
+            if (fn) return fn(obj->stock_obj, h);
+        }
+        return NULL;
+    }
+    if (h->fd < 0 || h->size <= 0) return NULL;
     if (h->virAddr != NULL) return h->virAddr;
     void *p = mmap(NULL, (size_t)h->size, PROT_READ | PROT_WRITE,
                    MAP_SHARED, h->fd, 0);
@@ -357,8 +384,17 @@ static void *bridge_Mmap(void *self, const BridgeBufferHandle *h)
 
 static int32_t bridge_Unmap(void *self, const BridgeBufferHandle *h)
 {
-    (void)self;
-    if (!h || !h->virAddr || h->size <= 0) return BRIDGE_ERR_PARAM;
+    if (!h) return BRIDGE_ERR_PARAM;
+    if (!is_bridge_handle(h)) {
+        BridgeVdiObject *obj = (BridgeVdiObject *)self;
+        if (obj && obj->stock_obj) {
+            typedef int32_t (*fn_t)(void *, const BridgeBufferHandle *);
+            fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_UNMAP);
+            if (fn) return fn(obj->stock_obj, h);
+        }
+        return BRIDGE_NOT_SUPPORT;
+    }
+    if (!h->virAddr || h->size <= 0) return BRIDGE_ERR_PARAM;
     munmap(h->virAddr, (size_t)h->size);
     ((BridgeBufferHandle *)h)->virAddr = NULL;
     return 0;
@@ -366,8 +402,16 @@ static int32_t bridge_Unmap(void *self, const BridgeBufferHandle *h)
 
 static void bridge_FreeMem(void *self, const BridgeBufferHandle *h)
 {
-    (void)self;
     if (!h) return;
+    if (!is_bridge_handle(h)) {
+        BridgeVdiObject *obj = (BridgeVdiObject *)self;
+        if (obj && obj->stock_obj) {
+            typedef void (*fn_t)(void *, const BridgeBufferHandle *);
+            fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_FREE_MEM);
+            if (fn) fn(obj->stock_obj, h);
+        }
+        return;
+    }
     BridgeBufferHandle *mh = (BridgeBufferHandle *)h;
     if (mh->virAddr && mh->size > 0) {
         munmap(mh->virAddr, (size_t)mh->size);
@@ -400,6 +444,11 @@ static int32_t bridge_CloneDma(void *self, const BridgeBufferHandle *src,
                                BridgeBufferHandle **dst)
 {
     (void)self; (void)src; (void)dst;
+    return BRIDGE_NOT_SUPPORT;
+}
+
+static int32_t bridge_unsupported_stub(void)
+{
     return BRIDGE_NOT_SUPPORT;
 }
 
@@ -533,21 +582,21 @@ static const BridgeSlotSpec g_base_slot_specs[] = {
         },
     },
     {
-        VSLOT_FREE_MEM, "FreeMem", 1, 0,
+        VSLOT_FREE_MEM, "FreeMem", 1, 1,
         {
             "_ZNK7gralloc20DisplayBufferVdiImpl7FreeMemERK12BufferHandle",
             NULL,
         },
     },
     {
-        VSLOT_MMAP, "Mmap", 1, 0,
+        VSLOT_MMAP, "Mmap", 1, 1,
         {
             "_ZNK7gralloc20DisplayBufferVdiImpl4MmapERK12BufferHandle",
             NULL,
         },
     },
     {
-        VSLOT_UNMAP, "Unmap", 1, 0,
+        VSLOT_UNMAP, "Unmap", 1, 1,
         {
             "_ZNK7gralloc20DisplayBufferVdiImpl5UnmapERK12BufferHandle",
             NULL,
@@ -666,6 +715,52 @@ static int verify_base_slots(void *stock_lib, void **stock_vtable,
     return 0;
 }
 
+static const BridgeSlotSpec g_ext_slot_specs[] = {
+    {
+        VSLOT_GET_IMAGE_LAYOUT, "GetImageLayout", 0, 1,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl14GetImageLayoutERK12BufferHandleRN4OHOS3HDI7Display6Buffer4V1_211ImageLayoutE",
+            NULL,
+        },
+    },
+    {
+        VSLOT_IS_SUPPORT_ALLOC_PASSTHROUGH, "IsSupportAllocPassthrough", 0, 1,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl25IsSupportAllocPassthroughERKN4OHOS3HDI7Display6Buffer4V1_09AllocInfoE",
+            NULL,
+        },
+    },
+    {
+        VSLOT_REALLOC_MEM, "ReAllocMem", 0, 1,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl10ReAllocMemERKN4OHOS3HDI7Display6Buffer4V1_09AllocInfoERK12BufferHandleRPS9_",
+            NULL,
+        },
+    },
+};
+
+static void verify_ext_slots(void *stock_lib, void **stock_vtable,
+                             BridgeVdiObject *bridge_obj)
+{
+    size_t count = sizeof(g_ext_slot_specs) / sizeof(g_ext_slot_specs[0]);
+    for (size_t i = 0; i < count; i++) {
+        const BridgeSlotSpec *spec = &g_ext_slot_specs[i];
+        const char *matched_sym = NULL;
+        void *ext_sym = dlsym_any(stock_lib, spec->syms, &matched_sym);
+        if (ext_sym == NULL) {
+            continue;
+        }
+        if (stock_vtable[spec->slot] != ext_sym) {
+            fprintf(stderr,
+                    "L420X_BRIDGE EXT_SLOT_MISMATCH slot=%zu label=%s sym=%s\n",
+                    spec->slot, spec->label, matched_sym);
+            continue;
+        }
+        bridge_obj->stock_slots[spec->slot] = ext_sym;
+        bridge_obj->stock_slot_verified[spec->slot] = 1;
+    }
+}
+
 static int bridge_init(void)
 {
     pthread_mutex_lock(&g_bridge_mutex);
@@ -674,6 +769,7 @@ static int bridge_init(void)
         return 0;
     }
 
+    int stock_fd = -1;
     void *stock_lib = NULL;
     DestroyVdiFunc stock_destroy = NULL;
     void *stock_obj = NULL;
@@ -684,22 +780,43 @@ static int bridge_init(void)
 
     const char *allow_env = getenv("PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE");
     int allow_unverified = (allow_env != NULL && strcmp(allow_env, "1") == 0);
+    const char *req_root_env = getenv("PAEONIA_BRIDGE_REQUIRE_ROOT_OWNER");
+    int require_root_owner = (geteuid() == 0) ||
+        (req_root_env != NULL && strcmp(req_root_env, "1") == 0);
 
+    stock_fd = open(BRIDGE_STOCK_LIB_PATH, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (stock_fd < 0) {
+        bridge_log("OPEN_STOCK", 0, 0);
+        goto fail;
+    }
     struct stat st;
-    if (stat(BRIDGE_STOCK_LIB_PATH, &st) < 0) {
-        bridge_log("STAT_STOCK", 0, 0);
+    if (fstat(stock_fd, &st) < 0) {
+        bridge_log("FSTAT_STOCK", 0, 0);
         goto fail;
     }
     if (!S_ISREG(st.st_mode)) {
         bridge_log("STOCK_NOT_REG", (int)st.st_mode, 0);
         goto fail;
     }
-    if ((st.st_mode & S_IWOTH) != 0) {
-        bridge_log("STOCK_WORLD_WRITABLE", (int)(st.st_mode & 07777), 0);
+    if ((st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        bridge_log("STOCK_WRITABLE", (int)(st.st_mode & 07777), 0);
+        goto fail;
+    }
+    if (require_root_owner ? (st.st_uid != 0)
+                           : (st.st_uid != 0 && st.st_uid != geteuid())) {
+        bridge_log("STOCK_BAD_OWNER", (int)st.st_uid, (int)geteuid());
         goto fail;
     }
 
-    stock_lib = dlopen(BRIDGE_STOCK_LIB_PATH, RTLD_NOW | RTLD_LOCAL);
+    char fd_path[64];
+    int path_len = snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", stock_fd);
+    if (path_len < 0 || (size_t)path_len >= sizeof(fd_path)) {
+        bridge_log("FD_PATH_FMT", stock_fd, path_len);
+        goto fail;
+    }
+    stock_lib = dlopen(fd_path, RTLD_NOW | RTLD_LOCAL);
+    close(stock_fd);
+    stock_fd = -1;
     if (!stock_lib) {
         bridge_log("DLOPEN_STOCK", 0, 0);
         fprintf(stderr, "L420X_BRIDGE dlerror=%s\n", dlerror());
@@ -742,25 +859,8 @@ static int bridge_init(void)
         goto fail;
     }
 
-    /* Resolve optional extension slots strictly via dlsym (never read past verified slots). */
-    void *ext_sym = dlsym(stock_lib,
-        "_ZNK7gralloc20DisplayBufferVdiImpl14GetImageLayoutERK12BufferHandleRN4OHOS3HDI7Display6Buffer4V1_211ImageLayoutE");
-    if (ext_sym != NULL) {
-        bridge_obj->stock_slots[VSLOT_GET_IMAGE_LAYOUT] = ext_sym;
-        bridge_obj->stock_slot_verified[VSLOT_GET_IMAGE_LAYOUT] = 1;
-    }
-    ext_sym = dlsym(stock_lib,
-        "_ZNK7gralloc20DisplayBufferVdiImpl25IsSupportAllocPassthroughERKN4OHOS3HDI7Display6Buffer4V1_09AllocInfoE");
-    if (ext_sym != NULL) {
-        bridge_obj->stock_slots[VSLOT_IS_SUPPORT_ALLOC_PASSTHROUGH] = ext_sym;
-        bridge_obj->stock_slot_verified[VSLOT_IS_SUPPORT_ALLOC_PASSTHROUGH] = 1;
-    }
-    ext_sym = dlsym(stock_lib,
-        "_ZNK7gralloc20DisplayBufferVdiImpl10ReAllocMemERKN4OHOS3HDI7Display6Buffer4V1_09AllocInfoERK12BufferHandleRPS9_");
-    if (ext_sym != NULL) {
-        bridge_obj->stock_slots[VSLOT_REALLOC_MEM] = ext_sym;
-        bridge_obj->stock_slot_verified[VSLOT_REALLOC_MEM] = 1;
-    }
+    /* Resolve optional extension slots strictly via dlsym + vtable match. */
+    verify_ext_slots(stock_lib, stock_vtable, bridge_obj);
 
     bridge_vtable[VSLOT_DTOR_COMPLETE] = (void *)bridge_dtor_complete;
     bridge_vtable[VSLOT_DTOR_DELETING] = (void *)bridge_dtor_deleting;
@@ -781,6 +881,9 @@ static int bridge_init(void)
         (void *)bridge_IsSupportAllocPassthrough;
     bridge_vtable[VSLOT_REALLOC_MEM] = (void *)bridge_ReAllocMem;
     bridge_vtable[VSLOT_CLONE_DMA_BUFFER_HANDLE] = (void *)bridge_CloneDma;
+    for (size_t s = BRIDGE_VTABLE_KNOWN_SLOTS; s < BRIDGE_VTABLE_SLOTS; s++) {
+        bridge_vtable[s] = (void *)bridge_unsupported_stub;
+    }
 
     bridge_obj->vptr = bridge_vtable;
     bridge_obj->stock_obj = stock_obj;
@@ -800,6 +903,7 @@ static int bridge_init(void)
     return 0;
 
 fail:
+    if (stock_fd >= 0) close(stock_fd);
     if (stock_obj && stock_destroy) stock_destroy(stock_obj);
     free(bridge_obj);
     free(bridge_vtable_alloc);

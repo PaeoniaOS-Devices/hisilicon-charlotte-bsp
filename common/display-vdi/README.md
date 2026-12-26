@@ -66,17 +66,30 @@ make CC=gcc AR=ar
   display-buffer VDI at `/data/libstock_display_buffer_vdi.z.so`. That library
   is **not** part of this repository and must be supplied locally from the
   device's own vendor partition. Place it on a read-only partition when
-  possible, or set permissions to `0644 root:root` (world-writable files are
-  rejected before `dlopen()`).
-- Base vtable slots are cross-checked against exported symbols with `dlsym`
-  and fail-closed on mismatch or missing core V1.0 symbols. For stripped vendor
-  libraries without exported symbols, `PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1`
-  explicitly opts out of the missing-symbol check (known slot mismatches are
-  still rejected, and optional slots 9..13 are never read blindly).
-- Before deploying the bridge, check whether the caller (for example
-  RenderService or the allocator host) is built with cross-DSO CFI
-  (`-fsanitize=cfi`); C-constructed wrapper vtables do not emit C++ CFI type
-  metadata and would be rejected under cross-DSO CFI.
+  possible, or set permissions to `0644 root:root` inside a directory that is
+  not writable by non-root accounts. Before loading, the bridge opens the file
+  with `O_NOFOLLOW`, validates it via `fstat()` (regular file, no group/other
+  write bits, and `root` owner when running as root; non-root test runs also
+  accept `geteuid()` unless `PAEONIA_BRIDGE_REQUIRE_ROOT_OWNER=1`), and loads
+  `/proc/self/fd/N` to avoid `stat`-to-`dlopen` TOCTOU races.
+- Base vtable slots (and optional extension slots 14..16) are cross-checked
+  against exported symbols with `dlsym` and `stock_vtable[slot]`. Base slot
+  mismatches or missing core V1.0 symbols fail-closed; mismatched extension
+  slots remain unverified and safely return `-5` (`DISPLAY_NOT_SUPPORT`).
+  `FreeMem`/`Mmap`/`Unmap` dispatch by handle magic so non-bridge handles
+  allocated by the stock VDI are routed back to verified stock slots rather
+  than passed to bridge `free()`. For stripped vendor libraries without
+  exported symbols, `PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1` explicitly opts
+  out of the missing-symbol check (known slot mismatches are still rejected,
+  and optional slots 9..16 are never read blindly).
+- The wrapper vtable is expanded to 32 slots, filling reserved slots 18..31
+  with a safe stub that ignores argument pointers and returns `-5`
+  (`DISPLAY_NOT_SUPPORT`). Before deploying the bridge on hardware, inspect the
+  caller binary with `objdump` to confirm its highest accessed vtable slot stays
+  within this range, and check whether the caller (for example RenderService or
+  the allocator host) is built with cross-DSO CFI (`-fsanitize=cfi`, via
+  `readelf -Ws | grep __cfi_`); C-constructed wrapper vtables do not emit C++
+  CFI type metadata and would be rejected under cross-DSO CFI.
 - The bridge is loaded through a private mount namespace bind mount; do not
   modify the vendor partition or the system baseline.
 

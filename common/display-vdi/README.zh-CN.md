@@ -61,15 +61,26 @@ make CC=gcc AR=ar
 - `src/display-buffer-bridge.c` 期望在
   `/data/libstock_display_buffer_vdi.z.so` 放置一份原厂 display-buffer VDI
   的私有副本。该库**不**属于本仓库，必须从设备自身 vendor 分区在本机提供。
-  建议优先放在只读分区，或设置为 `0644 root:root`（加载前会拒绝其他用户可写
-  的文件）。
-- 桥接层通过 `dlsym` 交叉校验基础虚表槽位，槽位不一致或缺少核心 V1.0 符号时
-  默认 fail-closed 拒绝加载。若原厂库已被 strip 去掉符号，仅在显式设置
+  建议优先放在只读分区，或置于非 root 不可写的目录中并设置为
+  `0644 root:root`。加载前会以 `O_NOFOLLOW` 打开文件，通过 `fstat()` 校验其
+  为常规文件、无组/其他用户写权限且属主可信（root 进程强制要求 `uid=0`；非
+  root 测试进程默认同时接受 `geteuid()`，设
+  `PAEONIA_BRIDGE_REQUIRE_ROOT_OWNER=1` 可强制要求 `uid=0`），再通过
+  `dlopen("/proc/self/fd/N")` 加载以消除 TOCTOU 竞态。
+- 桥接层通过 `dlsym` 与 `stock_vtable[slot]` 交叉校验基础虚表槽位及可选扩展
+  槽位 14..16：基础槽位不一致或缺少核心 V1.0 符号时默认 fail-closed 拒绝
+  加载；扩展槽位不一致时保持未校验并安全返回 `-5`（`DISPLAY_NOT_SUPPORT`）。
+  `FreeMem`/`Mmap`/`Unmap` 按句柄 magic 分发，确保原厂 `AllocMem` 分配的非
+  bridge 句柄回到已校验的原厂槽位释放，不会误用 bridge 的 `free()`。若原厂
+  库已被 strip 去掉符号，仅在显式设置
   `PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1` 时才跳过缺失符号拦截（已知槽位
-  错位仍会被拒绝，且不会盲读可选的 9..13 槽）。
-- 部署前请检查调用方（例如 RenderService 或 allocator 宿主进程）是否启用了
-  cross-DSO CFI（`-fsanitize=cfi`）；C 构造的包装虚表不含 C++ CFI 类型元数据，
-  开启 cross-DSO CFI 时会被拦截。
+  错位仍会被拒绝，且不会盲读可选的 9..16 槽）。
+- 包装虚表已扩展至 32 槽，保留槽位 18..31 全部填充不触碰参数指针、仅返回
+  `-5`（`DISPLAY_NOT_SUPPORT`）的安全 stub。上机部署前建议通过 `objdump`
+  核查调用方访问的最大虚表槽位未越出该范围，并通过
+  `readelf -Ws | grep __cfi_` 核查调用方（如 RenderService 或 allocator 宿主
+  进程）是否启用 cross-DSO CFI（`-fsanitize=cfi`）；C 构造的包装虚表不含 C++
+  CFI 类型元数据，开启 cross-DSO CFI 时会被拦截。
 - 桥接库通过私有 mount namespace 的 bind mount 加载；不要修改 vendor 分区
   或系统基线。
 
