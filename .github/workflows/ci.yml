@@ -18,17 +18,124 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Verify Python & Shell Script Syntax
+
+      - name: Ensure PyYAML Available
         run: |
-          python3 -c '
-          import os, py_compile, subprocess
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
+
+      - name: Verify Python, Shell & GitHub YAML Syntax
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import yaml
+
+          py_count = 0
+          sh_count = 0
           for dp, dn, fn in os.walk("."):
               dn[:] = [d for d in dn if d != ".git"]
-              for f in fn:
+              for f in sorted(fn):
                   p = os.path.join(dp, f)
                   if f.endswith(".py"):
-                      py_compile.compile(p, doraise=True)
+                      with open(p, "rb") as fh:
+                          compile(fh.read(), p, "exec")
+                      py_count += 1
                   elif f.endswith(".sh"):
                       subprocess.check_call(["bash", "-n", p])
-          print("SYNTAX_CHECK_PASS")
-          '
+                      sh_count += 1
+
+          yaml_count = 0
+          if os.path.isdir(".github"):
+              for dp, dn, fn in os.walk(".github"):
+                  for f in sorted(fn):
+                      if f.endswith((".yml", ".yaml")):
+                          p = os.path.join(dp, f)
+                          with open(p, "r", encoding="utf-8") as fh:
+                              data = yaml.safe_load(fh)
+                          if not isinstance(data, dict) or not data:
+                              print(f"FAIL: empty or non-mapping YAML: {p}", file=sys.stderr)
+                              sys.exit(1)
+                          yaml_count += 1
+
+          if yaml_count < 1:
+              print("FAIL: no YAML files found under .github/", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"SYNTAX_CHECK_PASS (py={py_count}, sh={sh_count}, github_yaml={yaml_count})")
+          PY
+
+      - name: Build display-vdi with Host GCC (-Werror)
+        run: |
+          set -euo pipefail
+          make -C common/display-vdi CC=gcc AR=ar \
+            CFLAGS="-O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+          case "$(uname -m)" in
+            x86_64)  HOST_ARCH_RE="x86-64" ;;
+            aarch64) HOST_ARCH_RE="aarch64" ;;
+            *)       HOST_ARCH_RE="ELF" ;;
+          esac
+          for bin in drm-query drm-composer drm-splash sw-desktop libdisplay_buffer_bridge.so drm-buffer-alloc.o; do
+            f="common/display-vdi/$bin"
+            test -s "$f"
+            out="$(file "$f")"
+            printf '%s\n' "$out"
+            grep -q "ELF" <<< "$out"
+            grep -q "$HOST_ARCH_RE" <<< "$out"
+            if [ "$bin" = "libdisplay_buffer_bridge.so" ]; then
+              grep -q "shared object" <<< "$out"
+            fi
+          done
+          test -s common/display-vdi/libdrm_buffer_alloc.a
+          ar_file_out="$(file common/display-vdi/libdrm_buffer_alloc.a)"
+          printf '%s\n' "$ar_file_out"
+          grep -q "ar archive" <<< "$ar_file_out"
+          ar_list_out="$(ar t common/display-vdi/libdrm_buffer_alloc.a)"
+          printf '%s\n' "$ar_list_out"
+          grep -qx "drm-buffer-alloc.o" <<< "$ar_list_out"
+          make -C common/display-vdi clean
+          for bin in drm-query drm-composer drm-splash sw-desktop libdisplay_buffer_bridge.so libdrm_buffer_alloc.a drm-buffer-alloc.o; do
+            test ! -e "common/display-vdi/$bin"
+          done
+          test -z "$(git status --porcelain)"
+          test -z "$(git status --porcelain --ignored -- common/display-vdi)"
+          echo "HOST_GCC_BUILD_PASS"
+
+      - name: Install ARM64 Cross-Compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross
+
+      - name: Cross-Compile display-vdi for ARM64 (-Werror)
+        run: |
+          set -euo pipefail
+          make -C common/display-vdi CC=aarch64-linux-gnu-gcc AR=aarch64-linux-gnu-ar \
+            CFLAGS="-O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+          for bin in drm-query drm-composer drm-splash sw-desktop libdisplay_buffer_bridge.so drm-buffer-alloc.o; do
+            f="common/display-vdi/$bin"
+            test -s "$f"
+            out="$(file "$f")"
+            printf '%s\n' "$out"
+            grep -q "ELF" <<< "$out"
+            grep -q "ARM aarch64" <<< "$out"
+            if [ "$bin" = "libdisplay_buffer_bridge.so" ]; then
+              grep -q "shared object" <<< "$out"
+            fi
+          done
+          test -s common/display-vdi/libdrm_buffer_alloc.a
+          ar_file_out="$(file common/display-vdi/libdrm_buffer_alloc.a)"
+          printf '%s\n' "$ar_file_out"
+          grep -q "ar archive" <<< "$ar_file_out"
+          ar_list_out="$(aarch64-linux-gnu-ar t common/display-vdi/libdrm_buffer_alloc.a)"
+          printf '%s\n' "$ar_list_out"
+          grep -qx "drm-buffer-alloc.o" <<< "$ar_list_out"
+          make -C common/display-vdi clean
+          for bin in drm-query drm-composer drm-splash sw-desktop libdisplay_buffer_bridge.so libdrm_buffer_alloc.a drm-buffer-alloc.o; do
+            test ! -e "common/display-vdi/$bin"
+          done
+          test -z "$(git status --porcelain)"
+          test -z "$(git status --porcelain --ignored -- common/display-vdi)"
+          echo "ARM64_CROSS_BUILD_PASS"
