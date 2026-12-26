@@ -11,15 +11,15 @@ Board-specific configuration, boot parameters and hardware status for the
   progress.
 - **Hardware matrix**: [`HARDWARE.md`](HARDWARE.md)
 - **Userspace display sources**: [`../../../common/display-vdi/`](../../../common/display-vdi/)
-- **Kernel, DeviceTree and ACPI**: [`UniOHOS-Devices/hisilicon-kirin9000c-kernel`](https://github.com/UniOHOS-Devices/hisilicon-kirin9000c-kernel) (`dts/huawei/qingyun-l420x/`)
+- **Kernel, DeviceTree & ACPI**: [`PaeoniaOS-Devices/hisilicon-charlotte-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-charlotte-kernel) (`dts/huawei/qingyun-l420x/`)
 
 ## Verified at Stage 1
 
 - The stock UOS `5.10.97-arm64-desktop-full` kernel and DTB boot the
   OpenHarmony userland.
 - UOS root and `/data` remain intact. The OpenHarmony data image is kept on the
-  dedicated `/dev/sdd7` data area; GPT, ESP and partition tables are not
-  modified.
+  dedicated `/dev/sdd7` data area (factory UOS partition example); GPT, ESP and
+  partition tables are not modified.
 - Ethernet SSH/SCP is the primary debug transport. HDC has been exercised, but
   the host session can become stale and may need a reconnect.
 - DRM/KMS scanout, dumb-buffer allocation, PRIME import/export and page flip
