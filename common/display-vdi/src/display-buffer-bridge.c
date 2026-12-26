@@ -9,23 +9,23 @@
  *
  * Strategy: wrap the stock vendor display-buffer VDI with an explicit
  * BridgeVdiObject struct and an explicit 18-slot vtable matching the
- * OpenHarmony IDisplayBufferVdi Itanium C++ ABI layout (14 guaranteed base
- * V1_0 slots plus 4 optional V1_2/extension slots):
+ * OpenHarmony IDisplayBufferVdi Itanium C++ ABI layout (V1_0 core slots 0..8,
+ * optional V1_0/V1_1 metadata slots 9..13, plus 4 optional V1_2/ext slots):
  *
  *   slot  0: ~IDisplayBufferVdi() complete-object dtor (D1)   [safe no-op]
  *   slot  1: ~IDisplayBufferVdi() deleting dtor (D0)          [safe no-op]
- *   slot  2: AllocMem(const AllocInfo&, BufferHandle*&) const [bridge]
+ *   slot  2: AllocMem(const AllocInfo&, BufferHandle*&) const [bridge/fwd non-32bpp]
  *   slot  3: FreeMem(const BufferHandle&) const               [bridge, void]
  *   slot  4: Mmap(const BufferHandle&) const                  [bridge, void *]
  *   slot  5: Unmap(const BufferHandle&) const                 [bridge]
- *   slot  6: FlushCache(const BufferHandle&) const            [forward -> stock_obj]
- *   slot  7: InvalidateCache(const BufferHandle&) const       [forward -> stock_obj]
- *   slot  8: IsSupportedAlloc(const vec&, vec&) const         [forward -> stock_obj]
+ *   slot  6: FlushCache(const BufferHandle&) const            [verified fwd]
+ *   slot  7: InvalidateCache(const BufferHandle&) const       [verified fwd]
+ *   slot  8: IsSupportedAlloc(const vec&, vec&) const         [verified fwd]
  *   slot  9: RegisterBuffer(const BufferHandle&)              [bridge]
- *   slot 10: SetMetadata(const BH&, u32, const vec&)          [forward -> stock_obj]
- *   slot 11: GetMetadata(const BH&, u32, vec&)                [forward -> stock_obj]
- *   slot 12: ListMetadataKeys(const BH&, vec&)                [forward -> stock_obj]
- *   slot 13: EraseMetadataKey(const BH&, u32)                 [forward -> stock_obj]
+ *   slot 10: SetMetadata(const BH&, u32, const vec&)          [verified fwd]
+ *   slot 11: GetMetadata(const BH&, u32, vec&)                [verified fwd]
+ *   slot 12: ListMetadataKeys(const BH&, vec&)                [verified fwd]
+ *   slot 13: EraseMetadataKey(const BH&, u32)                 [verified fwd]
  *
  * Optional extension slots (never read blindly from stock_vtable; forwarded
  * only when resolved via dlsym):
@@ -36,8 +36,15 @@
  *
  * Every forwarding trampoline redirects `this` from BridgeVdiObject to
  * obj->stock_obj so the stock C++ methods never dereference our wrapper as
- * their own object instance. Destructor slots (0 and 1) never call the stock
- * destructor or operator delete on BridgeVdiObject.
+ * their own object instance. Before loading the stock library, stat() rejects
+ * non-regular and world-writable files. Every base slot symbol found via
+ * dlsym must match stock_vtable[slot] (fail-closed). Missing symbols in the
+ * core V1_0 set (slots 2..8) fail-closed unless opt-in via
+ * PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1. Optional slots 9..13 are never
+ * dereferenced in stock_vtable unless dlsym confirms the symbol exists, so
+ * shorter OH 4.0 vtables (9 slots: 0..8) never trigger out-of-bounds reads.
+ * Destructor slots (0 and 1) never call the stock destructor or operator
+ * delete on BridgeVdiObject.
  *
  * Boundaries: no kernel change, no HVGR, no baseline change. Loaded only via
  * private mount namespace bind over the vendor VDI path.
@@ -53,7 +60,10 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+#include "oh-buffer-handle.h"
 
 #ifndef BRIDGE_STOCK_LIB_PATH
 #define BRIDGE_STOCK_LIB_PATH "/data/libstock_display_buffer_vdi.z.so"
@@ -123,6 +133,7 @@ typedef struct {
 #define BRIDGE_PRIV_INTS 66          /* 56 + 4*66 = 320B PrivHandle */
 #define BRIDGE_PRIV_MAGIC 0x03141592U
 #define BRIDGE_MAGIC_SLOT 19         /* reserve[19] @ +132 */
+#define BRIDGE_MAX_RESERVE_FDS 16U
 
 #define BRIDGE_ERR_PARAM (-3)
 #define BRIDGE_NOT_SUPPORT (-5)      /* DISPLAY_NOT_SUPPORT */
@@ -150,16 +161,25 @@ enum {
 };
 
 #define BRIDGE_VTABLE_PREFIX_SLOTS 2U /* Itanium ABI: [-2] offset-to-top, [-1] typeinfo */
-#define BRIDGE_VTABLE_BASE_SLOTS   14U /* Guaranteed by IDisplayBufferVdi V1_0 */
-#define BRIDGE_VTABLE_SLOTS        18U /* Base + 4 optional V1_2/ext slots */
+#define BRIDGE_VTABLE_MIN_SLOTS    9U /* OH 4.0 IDisplayBufferVdi V1_0 core slots (0..8) */
+#define BRIDGE_VTABLE_SLOTS        18U /* Base/metadata (0..13) + 4 optional ext slots */
 
 typedef struct {
     void **vptr;
     void *stock_obj;
     void **stock_vtable;
     void *stock_slots[BRIDGE_VTABLE_SLOTS];
-    size_t base_slot_count;
+    uint8_t stock_slot_verified[BRIDGE_VTABLE_SLOTS];
+    size_t base_slot_count; /* Highest verified base slot index + 1 */
 } BridgeVdiObject;
+
+typedef struct {
+    size_t slot;
+    const char *label;
+    int required; /* 1: V1_0 core (slots 2..8); 0: optional metadata (9..13) */
+    int forward;  /* 1: record verified pointer in stock_slots[slot] */
+    const char *syms[4];
+} BridgeSlotSpec;
 
 typedef void (*DestroyVdiFunc)(void *);
 
@@ -180,6 +200,28 @@ static void bridge_log(const char *msg, int a, int b)
     fprintf(stderr, "L420X_BRIDGE %s a=%d b=%d errno=%d\n", msg, a, b, errno);
 }
 
+static int xioctl(int fd, unsigned long request, void *arg)
+{
+    int rc;
+    do {
+        rc = ioctl(fd, request, arg);
+    } while (rc < 0 && errno == EINTR);
+    return rc;
+}
+
+static int bridge_is_supported_32bpp_format(int32_t format)
+{
+    switch (format) {
+    case OH_PIXEL_FMT_RGBX_8888: /* 11 */
+    case OH_PIXEL_FMT_RGBA_8888: /* 12 */
+    case OH_PIXEL_FMT_BGRX_8888: /* 19 */
+    case OH_PIXEL_FMT_BGRA_8888: /* 20 */
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 static int bridge_drm_fd(void)
 {
     int fd;
@@ -188,7 +230,7 @@ static int bridge_drm_fd(void)
         g_drm_fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
         if (g_drm_fd >= 0) {
             /* M5-proven sequence requires DRM master for PRIME export here. */
-            (void)ioctl(g_drm_fd, DRM_IOCTL_SET_MASTER, NULL);
+            (void)xioctl(g_drm_fd, DRM_IOCTL_SET_MASTER, NULL);
         }
     }
     fd = g_drm_fd;
@@ -213,26 +255,38 @@ static void bridge_dtor_deleting(void *self)
 static int32_t bridge_AllocMem(void *self, const BridgeAllocInfo *info,
                                BridgeBufferHandle **out)
 {
-    (void)self;
-    int fd = bridge_drm_fd();
-    if (fd < 0) { bridge_log("ALLOC_OPEN", 0, 0); return -1; }
     if (!info || !out || info->width <= 0 || info->height <= 0) {
         bridge_log("ALLOC_PARAM", info ? info->width : -1, info ? info->height : -1);
         return BRIDGE_ERR_PARAM;
     }
+    if (!bridge_is_supported_32bpp_format(info->format)) {
+        BridgeVdiObject *obj = (BridgeVdiObject *)self;
+        if (obj && obj->stock_obj &&
+            obj->stock_slot_verified[VSLOT_ALLOC_MEM] &&
+            obj->stock_slots[VSLOT_ALLOC_MEM]) {
+            typedef int32_t (*alloc_fn_t)(void *, const BridgeAllocInfo *,
+                                          BridgeBufferHandle **);
+            alloc_fn_t fn = (alloc_fn_t)obj->stock_slots[VSLOT_ALLOC_MEM];
+            return fn(obj->stock_obj, info, out);
+        }
+        bridge_log("ALLOC_UNSUP_FMT", info->format, 0);
+        return BRIDGE_NOT_SUPPORT;
+    }
+    int fd = bridge_drm_fd();
+    if (fd < 0) { bridge_log("ALLOC_OPEN", 0, 0); return -1; }
     struct drm_mode_create_dumb dumb;
     memset(&dumb, 0, sizeof(dumb));
     dumb.width = (uint32_t)info->width;
     dumb.height = (uint32_t)info->height;
     dumb.bpp = 32;
-    if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &dumb) < 0) {
+    if (xioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &dumb) < 0) {
         bridge_log("ALLOC_DUMB", (int)info->width, (int)info->height);
         return -1;
     }
     if (dumb.pitch > INT32_MAX || dumb.size > INT32_MAX || dumb.size == 0) {
         bridge_log("ALLOC_OVERFLOW", (int)info->width, (int)info->height);
         struct drm_mode_destroy_dumb del = { .handle = (uint32_t)dumb.handle };
-        (void)ioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &del);
+        (void)xioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &del);
         return -1;
     }
     /* Linux DRM dumb buffers are zero-initialized by the kernel on allocation,
@@ -242,7 +296,7 @@ static int32_t bridge_AllocMem(void *self, const BridgeAllocInfo *info,
     struct drm_mode_map_dumb map;
     memset(&map, 0, sizeof(map));
     map.handle = dumb.handle;
-    if (ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &map) < 0) {
+    if (xioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &map) < 0) {
         bridge_log("ALLOC_MAP_DUMB", (int)dumb.handle, 0);
     }
     struct drm_prime_handle prime;
@@ -250,14 +304,14 @@ static int32_t bridge_AllocMem(void *self, const BridgeAllocInfo *info,
     prime.handle = (uint32_t)dumb.handle;
     prime.flags = DRM_CLOEXEC | DRM_RDWR;
     prime.fd = -1;
-    if (ioctl(fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime) < 0) {
+    if (xioctl(fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime) < 0) {
         bridge_log("ALLOC_PRIME", (int)dumb.handle, 0);
         struct drm_mode_destroy_dumb del = { .handle = (uint32_t)dumb.handle };
-        (void)ioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &del);
+        (void)xioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &del);
         return -1;
     }
     struct drm_gem_close close_req = { .handle = (uint32_t)dumb.handle, .pad = 0 };
-    (void)ioctl(fd, DRM_IOCTL_GEM_CLOSE, &close_req);
+    (void)xioctl(fd, DRM_IOCTL_GEM_CLOSE, &close_req);
 
     size_t bytes = sizeof(BridgeBufferHandle) + 4U * BRIDGE_PRIV_INTS;
     BridgeBufferHandle *h = (BridgeBufferHandle *)calloc(1, bytes);
@@ -314,9 +368,26 @@ static void bridge_FreeMem(void *self, const BridgeBufferHandle *h)
 {
     (void)self;
     if (!h) return;
-    if (h->virAddr && h->size > 0) munmap(h->virAddr, (size_t)h->size);
-    if (h->fd >= 0) close(h->fd);
-    free((void *)h);
+    BridgeBufferHandle *mh = (BridgeBufferHandle *)h;
+    if (mh->virAddr && mh->size > 0) {
+        munmap(mh->virAddr, (size_t)mh->size);
+        mh->virAddr = NULL;
+    }
+    if (mh->fd >= 0) {
+        close(mh->fd);
+        mh->fd = -1;
+    }
+    if (mh->reserveFds > 0 && mh->reserveFds <= BRIDGE_MAX_RESERVE_FDS) {
+        for (uint32_t i = 0; i < mh->reserveFds; i++) {
+            if (mh->reserve[i] >= 0) {
+                close(mh->reserve[i]);
+                mh->reserve[i] = -1;
+            }
+        }
+    } else if (mh->reserveFds > BRIDGE_MAX_RESERVE_FDS) {
+        bridge_log("FREE_BAD_RESERVE_FDS", (int)mh->reserveFds, 0);
+    }
+    free(mh);
 }
 
 static int32_t bridge_RegisterBuffer(void *self, const BridgeBufferHandle *h)
@@ -333,12 +404,20 @@ static int32_t bridge_CloneDma(void *self, const BridgeBufferHandle *src,
 }
 
 /* ---- explicit forwarding trampolines (redirect `this` to stock_obj) ---- */
+static void *verified_stock_slot(BridgeVdiObject *obj, size_t slot)
+{
+    if (slot >= BRIDGE_VTABLE_SLOTS || !obj->stock_slot_verified[slot]) {
+        return NULL;
+    }
+    return obj->stock_slots[slot];
+}
+
 static int32_t bridge_FlushCache(void *self, const BridgeBufferHandle *h)
 {
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeBufferHandle *);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_FLUSH_CACHE];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_FLUSH_CACHE);
     return fn ? fn(obj->stock_obj, h) : BRIDGE_NOT_SUPPORT;
 }
 
@@ -347,7 +426,7 @@ static int32_t bridge_InvalidateCache(void *self, const BridgeBufferHandle *h)
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeBufferHandle *);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_INVALIDATE_CACHE];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_INVALIDATE_CACHE);
     return fn ? fn(obj->stock_obj, h) : BRIDGE_NOT_SUPPORT;
 }
 
@@ -357,7 +436,7 @@ static int32_t bridge_IsSupportedAlloc(void *self, const void *infos,
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const void *, void *);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_IS_SUPPORTED_ALLOC];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_IS_SUPPORTED_ALLOC);
     return fn ? fn(obj->stock_obj, infos, supporteds) : BRIDGE_NOT_SUPPORT;
 }
 
@@ -367,7 +446,7 @@ static int32_t bridge_SetMetadata(void *self, const BridgeBufferHandle *h,
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeBufferHandle *, uint32_t, const void *);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_SET_METADATA];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_SET_METADATA);
     return fn ? fn(obj->stock_obj, h, key, value) : BRIDGE_NOT_SUPPORT;
 }
 
@@ -377,7 +456,7 @@ static int32_t bridge_GetMetadata(void *self, const BridgeBufferHandle *h,
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeBufferHandle *, uint32_t, void *);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_GET_METADATA];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_GET_METADATA);
     return fn ? fn(obj->stock_obj, h, key, value) : BRIDGE_NOT_SUPPORT;
 }
 
@@ -387,7 +466,7 @@ static int32_t bridge_ListMetadataKeys(void *self, const BridgeBufferHandle *h,
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeBufferHandle *, void *);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_LIST_METADATA_KEYS];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_LIST_METADATA_KEYS);
     return fn ? fn(obj->stock_obj, h, keys) : BRIDGE_NOT_SUPPORT;
 }
 
@@ -397,7 +476,7 @@ static int32_t bridge_EraseMetadataKey(void *self, const BridgeBufferHandle *h,
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeBufferHandle *, uint32_t);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_ERASE_METADATA_KEY];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_ERASE_METADATA_KEY);
     return fn ? fn(obj->stock_obj, h, key) : BRIDGE_NOT_SUPPORT;
 }
 
@@ -407,7 +486,7 @@ static int32_t bridge_GetImageLayout(void *self, const BridgeBufferHandle *h,
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeBufferHandle *, void *);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_GET_IMAGE_LAYOUT];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_GET_IMAGE_LAYOUT);
     return fn ? fn(obj->stock_obj, h, layout) : BRIDGE_NOT_SUPPORT;
 }
 
@@ -417,7 +496,7 @@ static int32_t bridge_IsSupportAllocPassthrough(void *self,
     BridgeVdiObject *obj = (BridgeVdiObject *)self;
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeAllocInfo *);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_IS_SUPPORT_ALLOC_PASSTHROUGH];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_IS_SUPPORT_ALLOC_PASSTHROUGH);
     return fn ? fn(obj->stock_obj, info) : BRIDGE_NOT_SUPPORT;
 }
 
@@ -429,18 +508,162 @@ static int32_t bridge_ReAllocMem(void *self, const BridgeAllocInfo *info,
     if (!obj || !obj->stock_obj) return BRIDGE_ERR_PARAM;
     typedef int32_t (*fn_t)(void *, const BridgeAllocInfo *,
                             const BridgeBufferHandle *, BridgeBufferHandle **);
-    fn_t fn = (fn_t)obj->stock_slots[VSLOT_REALLOC_MEM];
+    fn_t fn = (fn_t)verified_stock_slot(obj, VSLOT_REALLOC_MEM);
     return fn ? fn(obj->stock_obj, info, in_handle, out_handle) : BRIDGE_NOT_SUPPORT;
 }
 
-static void check_base_slot_sym(void *stock_lib, void **stock_vtable,
-                                size_t slot, const char *sym_name)
+static void *dlsym_any(void *lib, const char *const *syms, const char **matched)
 {
-    void *sym = dlsym(stock_lib, sym_name);
-    if (sym && stock_vtable[slot] != sym) {
-        fprintf(stderr, "L420X_BRIDGE SLOT_MISMATCH slot=%zu sym=%s\n",
-                slot, sym_name);
+    for (size_t i = 0; syms[i] != NULL; i++) {
+        void *sym = dlsym(lib, syms[i]);
+        if (sym != NULL) {
+            if (matched) *matched = syms[i];
+            return sym;
+        }
     }
+    return NULL;
+}
+
+static const BridgeSlotSpec g_base_slot_specs[] = {
+    {
+        VSLOT_ALLOC_MEM, "AllocMem", 1, 1,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl8AllocMemERKN4OHOS3HDI7Display6Buffer4V1_09AllocInfoERP12BufferHandle",
+            NULL,
+        },
+    },
+    {
+        VSLOT_FREE_MEM, "FreeMem", 1, 0,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl7FreeMemERK12BufferHandle",
+            NULL,
+        },
+    },
+    {
+        VSLOT_MMAP, "Mmap", 1, 0,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl4MmapERK12BufferHandle",
+            NULL,
+        },
+    },
+    {
+        VSLOT_UNMAP, "Unmap", 1, 0,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl5UnmapERK12BufferHandle",
+            NULL,
+        },
+    },
+    {
+        VSLOT_FLUSH_CACHE, "FlushCache", 1, 1,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl10FlushCacheERK12BufferHandle",
+            NULL,
+        },
+    },
+    {
+        VSLOT_INVALIDATE_CACHE, "InvalidateCache", 1, 1,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl15InvalidateCacheERK12BufferHandle",
+            NULL,
+        },
+    },
+    {
+        VSLOT_IS_SUPPORTED_ALLOC, "IsSupportedAlloc", 1, 1,
+        {
+            "_ZNK7gralloc20DisplayBufferVdiImpl16IsSupportedAllocERKSt6vectorIN4OHOS3HDI7Display6Buffer4V1_015VerifyAllocInfoESaIS7_EERS1_IbSaIbEE",
+            "_ZNK7gralloc20DisplayBufferVdiImpl16IsSupportedAllocERKNSt3__h6vectorIN4OHOS3HDI7Display6Buffer4V1_015VerifyAllocInfoENS1_9allocatorIS8_EEEERNS2_IbNS9_IbEEEE",
+            "_ZNK7gralloc20DisplayBufferVdiImpl16IsSupportedAllocERKNSt3__16vectorIN4OHOS3HDI7Display6Buffer4V1_015VerifyAllocInfoENS1_9allocatorIS8_EEEERNS2_IbNS9_IbEEEE",
+            NULL,
+        },
+    },
+    {
+        VSLOT_REGISTER_BUFFER, "RegisterBuffer", 0, 0,
+        {
+            "_ZN7gralloc20DisplayBufferVdiImpl14RegisterBufferERK12BufferHandle",
+            NULL,
+        },
+    },
+    {
+        VSLOT_SET_METADATA, "SetMetadata", 0, 1,
+        {
+            "_ZN7gralloc20DisplayBufferVdiImpl11SetMetadataERK12BufferHandlejRKSt6vectorIhSaIhEE",
+            "_ZN7gralloc20DisplayBufferVdiImpl11SetMetadataERK12BufferHandlejRKNSt3__h6vectorIhNS4_9allocatorIhEEEE",
+            "_ZN7gralloc20DisplayBufferVdiImpl11SetMetadataERK12BufferHandlejRKNSt3__16vectorIhNS4_9allocatorIhEEEE",
+            NULL,
+        },
+    },
+    {
+        VSLOT_GET_METADATA, "GetMetadata", 0, 1,
+        {
+            "_ZN7gralloc20DisplayBufferVdiImpl11GetMetadataERK12BufferHandlejRSt6vectorIhSaIhEE",
+            "_ZN7gralloc20DisplayBufferVdiImpl11GetMetadataERK12BufferHandlejRNSt3__h6vectorIhNS4_9allocatorIhEEEE",
+            "_ZN7gralloc20DisplayBufferVdiImpl11GetMetadataERK12BufferHandlejRNSt3__16vectorIhNS4_9allocatorIhEEEE",
+            NULL,
+        },
+    },
+    {
+        VSLOT_LIST_METADATA_KEYS, "ListMetadataKeys", 0, 1,
+        {
+            "_ZN7gralloc20DisplayBufferVdiImpl16ListMetadataKeysERK12BufferHandleRSt6vectorIjSaIjEE",
+            "_ZN7gralloc20DisplayBufferVdiImpl16ListMetadataKeysERK12BufferHandleRNSt3__h6vectorIjNS4_9allocatorIjEEEE",
+            "_ZN7gralloc20DisplayBufferVdiImpl16ListMetadataKeysERK12BufferHandleRNSt3__16vectorIjNS4_9allocatorIjEEEE",
+            NULL,
+        },
+    },
+    {
+        VSLOT_ERASE_METADATA_KEY, "EraseMetadataKey", 0, 1,
+        {
+            "_ZN7gralloc20DisplayBufferVdiImpl16EraseMetadataKeyERK12BufferHandlej",
+            NULL,
+        },
+    },
+};
+
+static int verify_base_slots(void *stock_lib, void **stock_vtable,
+                             BridgeVdiObject *bridge_obj, int allow_unverified)
+{
+    size_t count = sizeof(g_base_slot_specs) / sizeof(g_base_slot_specs[0]);
+    for (size_t i = 0; i < count; i++) {
+        const BridgeSlotSpec *spec = &g_base_slot_specs[i];
+        const char *matched_sym = NULL;
+        void *sym = dlsym_any(stock_lib, spec->syms, &matched_sym);
+        if (sym != NULL) {
+            /* Symbol exists: cross-check stock_vtable[slot] strictly fail-closed. */
+            if (stock_vtable[spec->slot] != sym) {
+                fprintf(stderr,
+                        "L420X_BRIDGE SLOT_MISMATCH slot=%zu label=%s sym=%s\n",
+                        spec->slot, spec->label, matched_sym);
+                return -1;
+            }
+            if (spec->forward) {
+                bridge_obj->stock_slots[spec->slot] = sym;
+                bridge_obj->stock_slot_verified[spec->slot] = 1;
+            }
+            if (spec->slot + 1U > bridge_obj->base_slot_count) {
+                bridge_obj->base_slot_count = spec->slot + 1U;
+            }
+        } else if (spec->required) {
+            if (!allow_unverified) {
+                fprintf(stderr,
+                        "L420X_BRIDGE SLOT_UNVERIFIED slot=%zu label=%s\n",
+                        spec->slot, spec->label);
+                return -1;
+            }
+            if (spec->forward && spec->slot < BRIDGE_VTABLE_MIN_SLOTS) {
+                /* Opt-in only trusts the OH 4.0 9-slot minimum layout (0..8). */
+                bridge_obj->stock_slots[spec->slot] = stock_vtable[spec->slot];
+                bridge_obj->stock_slot_verified[spec->slot] = 1;
+                fprintf(stderr,
+                        "L420X_BRIDGE UNVERIFIED_OPT_IN slot=%zu label=%s\n",
+                        spec->slot, spec->label);
+            }
+            if (spec->slot + 1U > bridge_obj->base_slot_count) {
+                bridge_obj->base_slot_count = spec->slot + 1U;
+            }
+        }
+        /* Optional slots (9..13) with missing symbols are never read from stock_vtable. */
+    }
+    return 0;
 }
 
 static int bridge_init(void)
@@ -458,6 +681,23 @@ static int bridge_init(void)
     void **bridge_vtable_alloc = NULL;
     void **bridge_vtable = NULL;
     BridgeVdiObject *bridge_obj = NULL;
+
+    const char *allow_env = getenv("PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE");
+    int allow_unverified = (allow_env != NULL && strcmp(allow_env, "1") == 0);
+
+    struct stat st;
+    if (stat(BRIDGE_STOCK_LIB_PATH, &st) < 0) {
+        bridge_log("STAT_STOCK", 0, 0);
+        goto fail;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        bridge_log("STOCK_NOT_REG", (int)st.st_mode, 0);
+        goto fail;
+    }
+    if ((st.st_mode & S_IWOTH) != 0) {
+        bridge_log("STOCK_WORLD_WRITABLE", (int)(st.st_mode & 07777), 0);
+        goto fail;
+    }
 
     stock_lib = dlopen(BRIDGE_STOCK_LIB_PATH, RTLD_NOW | RTLD_LOCAL);
     if (!stock_lib) {
@@ -497,31 +737,30 @@ static int bridge_init(void)
         goto fail;
     }
 
-    /* Read only the 14 guaranteed base IDisplayBufferVdi V1_0 slots. */
-    for (size_t i = 0; i < BRIDGE_VTABLE_BASE_SLOTS; i++) {
-        bridge_obj->stock_slots[i] = stock_vtable[i];
+    /* Cross-check all base/forwarding slots strictly via dlsym before reading. */
+    if (verify_base_slots(stock_lib, stock_vtable, bridge_obj, allow_unverified) != 0) {
+        goto fail;
     }
-    bridge_obj->base_slot_count = BRIDGE_VTABLE_BASE_SLOTS;
 
-    /* Warn if exported symbols disagree with the base V1_0 slot positions. */
-    check_base_slot_sym(stock_lib, stock_vtable, VSLOT_ALLOC_MEM,
-        "_ZNK7gralloc20DisplayBufferVdiImpl8AllocMemERKN4OHOS3HDI7Display6Buffer4V1_09AllocInfoERP12BufferHandle");
-    check_base_slot_sym(stock_lib, stock_vtable, VSLOT_FREE_MEM,
-        "_ZNK7gralloc20DisplayBufferVdiImpl7FreeMemERK12BufferHandle");
-    check_base_slot_sym(stock_lib, stock_vtable, VSLOT_MMAP,
-        "_ZNK7gralloc20DisplayBufferVdiImpl4MmapERK12BufferHandle");
-    check_base_slot_sym(stock_lib, stock_vtable, VSLOT_UNMAP,
-        "_ZNK7gralloc20DisplayBufferVdiImpl5UnmapERK12BufferHandle");
-    check_base_slot_sym(stock_lib, stock_vtable, VSLOT_REGISTER_BUFFER,
-        "_ZN7gralloc20DisplayBufferVdiImpl14RegisterBufferERK12BufferHandle");
-
-    /* Resolve optional extension slots strictly via dlsym (never read past slot 13). */
-    bridge_obj->stock_slots[VSLOT_GET_IMAGE_LAYOUT] = dlsym(stock_lib,
+    /* Resolve optional extension slots strictly via dlsym (never read past verified slots). */
+    void *ext_sym = dlsym(stock_lib,
         "_ZNK7gralloc20DisplayBufferVdiImpl14GetImageLayoutERK12BufferHandleRN4OHOS3HDI7Display6Buffer4V1_211ImageLayoutE");
-    bridge_obj->stock_slots[VSLOT_IS_SUPPORT_ALLOC_PASSTHROUGH] = dlsym(stock_lib,
+    if (ext_sym != NULL) {
+        bridge_obj->stock_slots[VSLOT_GET_IMAGE_LAYOUT] = ext_sym;
+        bridge_obj->stock_slot_verified[VSLOT_GET_IMAGE_LAYOUT] = 1;
+    }
+    ext_sym = dlsym(stock_lib,
         "_ZNK7gralloc20DisplayBufferVdiImpl25IsSupportAllocPassthroughERKN4OHOS3HDI7Display6Buffer4V1_09AllocInfoE");
-    bridge_obj->stock_slots[VSLOT_REALLOC_MEM] = dlsym(stock_lib,
+    if (ext_sym != NULL) {
+        bridge_obj->stock_slots[VSLOT_IS_SUPPORT_ALLOC_PASSTHROUGH] = ext_sym;
+        bridge_obj->stock_slot_verified[VSLOT_IS_SUPPORT_ALLOC_PASSTHROUGH] = 1;
+    }
+    ext_sym = dlsym(stock_lib,
         "_ZNK7gralloc20DisplayBufferVdiImpl10ReAllocMemERKN4OHOS3HDI7Display6Buffer4V1_09AllocInfoERK12BufferHandleRPS9_");
+    if (ext_sym != NULL) {
+        bridge_obj->stock_slots[VSLOT_REALLOC_MEM] = ext_sym;
+        bridge_obj->stock_slot_verified[VSLOT_REALLOC_MEM] = 1;
+    }
 
     bridge_vtable[VSLOT_DTOR_COMPLETE] = (void *)bridge_dtor_complete;
     bridge_vtable[VSLOT_DTOR_DELETING] = (void *)bridge_dtor_deleting;

@@ -23,7 +23,14 @@
 #endif
 
 #define DRM_PRESENT_MAX_BUFFERS 16U
+#define DRM_PRESENT_MAX_PENDING 16U
 #define DRM_QUERY_MAX_RETRIES 5
+
+struct drm_present_pending {
+    uint64_t sequence;
+    uint32_t fb;
+    int active;
+};
 
 struct drm_present {
     int fd;
@@ -37,8 +44,8 @@ struct drm_present {
     uint32_t *connectors;
     uint32_t connector_count;
     uint32_t current_fb;
-    uint32_t pending_fb;
     uint64_t sequence;
+    struct drm_present_pending pending[DRM_PRESENT_MAX_PENDING];
     struct drm_present_buffer buffers[DRM_PRESENT_MAX_BUFFERS];
     size_t buffer_count;
 };
@@ -233,6 +240,119 @@ static int64_t monotonic_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static int pending_has_any(const struct drm_present *present)
+{
+    for (size_t i = 0; i < DRM_PRESENT_MAX_PENDING; i++) {
+        if (present->pending[i].active) return 1;
+    }
+    return 0;
+}
+
+static int pending_contains_fb(const struct drm_present *present, uint32_t fb)
+{
+    if (fb == 0) return 0;
+    for (size_t i = 0; i < DRM_PRESENT_MAX_PENDING; i++) {
+        if (present->pending[i].active && present->pending[i].fb == fb) return 1;
+    }
+    return 0;
+}
+
+static int is_buffer_protected(const struct drm_present *present, uint32_t fb)
+{
+    if (fb == 0) return 0;
+    if (present->current_fb == fb) return 1;
+    return pending_contains_fb(present, fb);
+}
+
+static int pending_add(struct drm_present *present, uint64_t seq, uint32_t fb)
+{
+    for (size_t i = 0; i < DRM_PRESENT_MAX_PENDING; i++) {
+        if (!present->pending[i].active) {
+            present->pending[i].sequence = seq;
+            present->pending[i].fb = fb;
+            present->pending[i].active = 1;
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void pending_clear_slot(struct drm_present *present, int slot)
+{
+    if (slot >= 0 && (size_t)slot < DRM_PRESENT_MAX_PENDING) {
+        memset(&present->pending[slot], 0, sizeof(present->pending[slot]));
+    }
+}
+
+static void pending_clear_all(struct drm_present *present)
+{
+    memset(present->pending, 0, sizeof(present->pending));
+}
+
+static int pending_complete(struct drm_present *present, uint64_t event_seq)
+{
+    int matched = 0;
+    for (size_t i = 0; i < DRM_PRESENT_MAX_PENDING; i++) {
+        if (present->pending[i].active && present->pending[i].sequence == event_seq) {
+            present->current_fb = present->pending[i].fb;
+            memset(&present->pending[i], 0, sizeof(present->pending[i]));
+            matched = 1;
+            break;
+        }
+    }
+    if (matched) {
+        /* Retire any older pending entries superseded by event_seq. */
+        for (size_t i = 0; i < DRM_PRESENT_MAX_PENDING; i++) {
+            if (present->pending[i].active && present->pending[i].sequence < event_seq) {
+                memset(&present->pending[i], 0, sizeof(present->pending[i]));
+            }
+        }
+    }
+    return matched;
+}
+
+static int process_drm_events(struct drm_present *present, const unsigned char *data,
+                              size_t total, int has_target, uint64_t target_seq)
+{
+    size_t offset = 0;
+    int hit_target = 0;
+    while (offset < total) {
+        size_t remaining = total - offset;
+        if (remaining < sizeof(struct drm_event_local)) return -1;
+        struct drm_event_local event;
+        memcpy(&event, data + offset, sizeof(event));
+        if (event.length < sizeof(struct drm_event_local) ||
+            event.length > remaining) {
+            return -1;
+        }
+        if (event.type == DRM_EVENT_FLIP_COMPLETE) {
+            (void)pending_complete(present, event.sequence);
+            if (has_target && event.sequence == target_seq) {
+                hit_target = 1;
+            }
+        }
+        offset += event.length;
+    }
+    return hit_target;
+}
+
+static void drain_flip_events(struct drm_present *present)
+{
+    if (present == NULL || present->fd < 0 || !pending_has_any(present)) return;
+    for (size_t i = 0; i < DRM_PRESENT_MAX_PENDING; i++) {
+        struct pollfd pfd = { .fd = present->fd, .events = POLLIN };
+        int rc = poll(&pfd, 1, 0);
+        if (rc <= 0) break;
+        unsigned char data[256];
+        ssize_t got;
+        do {
+            got = read(present->fd, data, sizeof(data));
+        } while (got < 0 && errno == EINTR);
+        if (got < (ssize_t)sizeof(struct drm_event_local)) break;
+        if (process_drm_events(present, data, (size_t)got, 0, 0) < 0) break;
+    }
+}
+
 static int wait_flip(struct drm_present *present, uint64_t sequence)
 {
     int64_t now = monotonic_ms();
@@ -260,23 +380,9 @@ static int wait_flip(struct drm_present *present, uint64_t sequence)
         if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) continue;
         if (got < (ssize_t)sizeof(struct drm_event_local)) return -1;
 
-        size_t offset = 0;
-        size_t total = (size_t)got;
-        while (offset < total) {
-            size_t remaining = total - offset;
-            if (remaining < sizeof(struct drm_event_local)) return -1;
-            struct drm_event_local event;
-            memcpy(&event, data + offset, sizeof(event));
-            if (event.length < sizeof(struct drm_event_local) ||
-                event.length > remaining) {
-                return -1;
-            }
-            if (event.type == DRM_EVENT_FLIP_COMPLETE &&
-                event.sequence == sequence) {
-                return 0;
-            }
-            offset += event.length;
-        }
+        int hit = process_drm_events(present, data, (size_t)got, 1, sequence);
+        if (hit < 0) return -1;
+        if (hit > 0) return 0;
         if (deadline < 0) return -1;
     }
 }
@@ -424,30 +530,36 @@ fail:
 int drm_present_submit(struct drm_present *present, struct drm_present_buffer *buffer)
 {
     if (present == NULL || buffer == NULL || buffer->gem == 0) return -1;
-    if (present->current_fb == buffer->fb && buffer->fb != 0 && present->pending_fb == 0) return 0;
+    drain_flip_events(present);
+    if (present->current_fb == buffer->fb && buffer->fb != 0 && !pending_has_any(present)) return 0;
     if (ensure_fb(present, buffer) < 0) return -1;
-    if (present->current_fb == 0) {
+    if (present->current_fb == 0 && !pending_has_any(present)) {
         if (set_crtc(present, buffer->fb) < 0) return -1;
         present->changed = 1;
         present->current_fb = buffer->fb;
-        present->pending_fb = 0;
+        pending_clear_all(present);
         return 0;
     }
+    int slot = pending_add(present, present->sequence + 1U, buffer->fb);
+    if (slot < 0) {
+        return -EBUSY;
+    }
     present->sequence++;
+    uint64_t flip_seq = present->sequence;
     struct drm_mode_crtc_page_flip flip;
     memset(&flip, 0, sizeof(flip));
     flip.crtc_id = present->crtc;
     flip.fb_id = buffer->fb;
     flip.flags = DRM_MODE_PAGE_FLIP_EVENT;
-    flip.user_data = present->sequence;
-    if (xioctl(present->fd, DRM_IOCTL_MODE_PAGE_FLIP, &flip) < 0) return -1;
-    if (wait_flip(present, present->sequence) < 0) {
-        /* PAGE_FLIP was accepted by the kernel; keep buffer alive until CRTC moves on. */
-        present->pending_fb = buffer->fb;
+    flip.user_data = flip_seq;
+    if (xioctl(present->fd, DRM_IOCTL_MODE_PAGE_FLIP, &flip) < 0) {
+        pending_clear_slot(present, slot);
         return -1;
     }
-    present->current_fb = buffer->fb;
-    present->pending_fb = 0;
+    if (wait_flip(present, flip_seq) < 0) {
+        /* PAGE_FLIP was accepted by the kernel; keep buffer tracked until CRTC moves on. */
+        return -1;
+    }
     return 0;
 }
 
@@ -489,11 +601,16 @@ static void destroy_buffer(struct drm_present *present, struct drm_present_buffe
 
 int drm_present_release(struct drm_present *present, struct drm_present_buffer *buffer)
 {
-    if (present == NULL || buffer == NULL) return -1;
-    if (buffer->fb != 0 &&
-        (buffer->fb == present->current_fb || buffer->fb == present->pending_fb)) return -1;
-    size_t index = (size_t)(buffer - present->buffers);
-    if (index >= present->buffer_count) return -1;
+    if (present == NULL || buffer == NULL) return -EINVAL;
+    uintptr_t base = (uintptr_t)present->buffers;
+    uintptr_t end = base + present->buffer_count * sizeof(present->buffers[0]);
+    uintptr_t ptr = (uintptr_t)buffer;
+    if (ptr < base || ptr >= end || ((ptr - base) % sizeof(present->buffers[0])) != 0) {
+        return -EINVAL;
+    }
+    if (!buffer->used) return -EINVAL;
+    drain_flip_events(present);
+    if (is_buffer_protected(present, buffer->fb)) return -EBUSY;
     destroy_buffer(present, buffer);
     return 0;
 }
@@ -515,7 +632,7 @@ void drm_present_close(struct drm_present *present)
         if (set_crtc(present, present->original_fb) == 0) {
             present->changed = 0;
             present->current_fb = 0;
-            present->pending_fb = 0;
+            pending_clear_all(present);
         } else {
             fprintf(stderr, "DRM_PRESENT_RESTORE_FAIL errno=%d err=%s\n",
                     errno, strerror(errno));
@@ -523,9 +640,7 @@ void drm_present_close(struct drm_present *present)
     }
     for (size_t i = 0; i < present->buffer_count; i++) {
         if (!present->buffers[i].used) continue;
-        if (present->changed &&
-            (present->buffers[i].fb == present->current_fb ||
-             present->buffers[i].fb == present->pending_fb)) {
+        if (present->changed && is_buffer_protected(present, present->buffers[i].fb)) {
             fprintf(stderr, "DRM_PRESENT_KEEP_CURRENT fb=%u\n",
                     present->buffers[i].fb);
             /* Still release process-local mapping and fd; skip RMFB/DESTROY_DUMB. */

@@ -7,8 +7,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define OH_PIXEL_FMT_BGRX_8888 19
+#define OH_PIXEL_FMT_RGBX_8888 11
 #define OH_PIXEL_FMT_RGBA_8888 12
+#define OH_PIXEL_FMT_BGRX_8888 19
+#define OH_PIXEL_FMT_BGRA_8888 20
 
 typedef struct BufferHandle {
     int32_t fd;

@@ -32,6 +32,12 @@ int drm_present_import_fd(struct drm_present *present, int fd,
                           uint32_t pitch, uint32_t fourcc,
                           struct drm_present_buffer **buffer);
 int drm_present_submit(struct drm_present *present, struct drm_present_buffer *buffer);
+/*
+ * Releases a buffer and its DRM framebuffer/GEM objects.
+ * Returns 0 on success, -EBUSY if the buffer is still protected as current_fb
+ * or tracked in the in-flight page-flip pending table, or -EINVAL on invalid
+ * arguments.
+ */
 int drm_present_release(struct drm_present *present, struct drm_present_buffer *buffer);
 int drm_present_fd(const struct drm_present *present);
 uint32_t drm_present_width(const struct drm_present *present);

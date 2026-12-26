@@ -65,7 +65,18 @@ make CC=gcc AR=ar
 - `src/display-buffer-bridge.c` expects a private copy of the stock vendor
   display-buffer VDI at `/data/libstock_display_buffer_vdi.z.so`. That library
   is **not** part of this repository and must be supplied locally from the
-  device's own vendor partition.
+  device's own vendor partition. Place it on a read-only partition when
+  possible, or set permissions to `0644 root:root` (world-writable files are
+  rejected before `dlopen()`).
+- Base vtable slots are cross-checked against exported symbols with `dlsym`
+  and fail-closed on mismatch or missing core V1.0 symbols. For stripped vendor
+  libraries without exported symbols, `PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1`
+  explicitly opts out of the missing-symbol check (known slot mismatches are
+  still rejected, and optional slots 9..13 are never read blindly).
+- Before deploying the bridge, check whether the caller (for example
+  RenderService or the allocator host) is built with cross-DSO CFI
+  (`-fsanitize=cfi`); C-constructed wrapper vtables do not emit C++ CFI type
+  metadata and would be rejected under cross-DSO CFI.
 - The bridge is loaded through a private mount namespace bind mount; do not
   modify the vendor partition or the system baseline.
 

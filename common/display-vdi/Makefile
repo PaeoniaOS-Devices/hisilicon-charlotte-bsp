@@ -5,8 +5,12 @@
 # The default cross compiler targets aarch64 Linux. Override CC/AR for the
 # toolchain used by your OpenHarmony or Linux build environment.
 
-CC ?= aarch64-linux-gnu-gcc
-AR ?= aarch64-linux-gnu-ar
+ifeq ($(origin CC),default)
+CC := aarch64-linux-gnu-gcc
+endif
+ifeq ($(origin AR),default)
+AR := aarch64-linux-gnu-ar
+endif
 RM ?= rm -f
 
 CPPFLAGS += -D_GNU_SOURCE -Iinclude -Isrc

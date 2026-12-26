@@ -61,6 +61,15 @@ make CC=gcc AR=ar
 - `src/display-buffer-bridge.c` 期望在
   `/data/libstock_display_buffer_vdi.z.so` 放置一份原厂 display-buffer VDI
   的私有副本。该库**不**属于本仓库，必须从设备自身 vendor 分区在本机提供。
+  建议优先放在只读分区，或设置为 `0644 root:root`（加载前会拒绝其他用户可写
+  的文件）。
+- 桥接层通过 `dlsym` 交叉校验基础虚表槽位，槽位不一致或缺少核心 V1.0 符号时
+  默认 fail-closed 拒绝加载。若原厂库已被 strip 去掉符号，仅在显式设置
+  `PAEONIA_BRIDGE_ALLOW_UNVERIFIED_VTABLE=1` 时才跳过缺失符号拦截（已知槽位
+  错位仍会被拒绝，且不会盲读可选的 9..13 槽）。
+- 部署前请检查调用方（例如 RenderService 或 allocator 宿主进程）是否启用了
+  cross-DSO CFI（`-fsanitize=cfi`）；C 构造的包装虚表不含 C++ CFI 类型元数据，
+  开启 cross-DSO CFI 时会被拦截。
 - 桥接库通过私有 mount namespace 的 bind mount 加载；不要修改 vendor 分区
   或系统基线。
 
