@@ -27,11 +27,53 @@ This repository hosts the open-source userspace hardware adaptation layer (`Apac
 
 ---
 
+## Quick Start
+
+Build the source-only `common/display-vdi/` module (`drm-query`, `drm-composer`, `drm-splash`, `sw-desktop`, `libdisplay_buffer_bridge.so`, and `libdrm_buffer_alloc.a`). Commands below match [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+### Host GCC Build
+
+```bash
+make -C common/display-vdi CC=gcc AR=ar \
+  CFLAGS="-O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+make -C common/display-vdi clean
+```
+
+### ARM64 Cross-Compile
+
+On Debian/Ubuntu, install the cross-compiler and sysroot headers first:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross
+```
+
+Then build and clean (`common/display-vdi/Makefile` defaults to `aarch64-linux-gnu-gcc` / `aarch64-linux-gnu-ar`):
+
+```bash
+make -C common/display-vdi CC=aarch64-linux-gnu-gcc AR=aarch64-linux-gnu-ar \
+  CFLAGS="-O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+make -C common/display-vdi clean
+```
+
+### L420x Pre-Deployment CFI Check
+
+Before deploying `libdisplay_buffer_bridge.so` on Huawei Qingyun L420x, check whether the caller library enables LLVM cross-DSO CFI (C-constructed wrapper vtables lack C++ CFI metadata and would be rejected under it); see [`common/display-vdi/README.md`](common/display-vdi/README.md) for full runtime and `objdump` checks:
+
+```bash
+readelf -Ws <caller>.z.so | grep -E '__cfi_(check|slowpath)'
+```
+
+> Build artifacts are ignored by Git; always keep compiled binaries out of commits.
+
+---
+
 ## Related Repositories
 
 - **Kernel, DeviceTree & ACPI (`GPL-2.0-only`)**: [`PaeoniaOS-Devices/hisilicon-charlotte-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-charlotte-kernel)
 - **Porting Core & Build Tooling**: [`PaeoniaOS/core`](https://github.com/PaeoniaOS/core), [`PaeoniaOS/builder`](https://github.com/PaeoniaOS/builder), [`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery)
-- **Device Registry**: [`PaeoniaOS/devices`](https://github.com/PaeoniaOS/devices) (register `devices/huawei/qingyun-l420x/` once the bring-up sources and manifest are ready)
+- **Device Registry**: [`PaeoniaOS/devices`](https://github.com/PaeoniaOS/devices) (register `devices/huawei/qingyun-l420x/` once the device manifest is ready)
 - **Porting Guidelines**: [`DEVICE-GUIDELINES.md`](https://github.com/PaeoniaOS/.github/blob/main/DEVICE-GUIDELINES.md)
 
 ## License & Compliance

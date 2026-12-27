@@ -27,11 +27,53 @@
 
 ---
 
+## 快速开始
+
+构建纯源码模块 `common/display-vdi/`（产出 `drm-query`、`drm-composer`、`drm-splash`、`sw-desktop`、`libdisplay_buffer_bridge.so` 与 `libdrm_buffer_alloc.a`）。以下命令与 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 保持一致。
+
+### 宿主 GCC 构建
+
+```bash
+make -C common/display-vdi CC=gcc AR=ar \
+  CFLAGS="-O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+make -C common/display-vdi clean
+```
+
+### ARM64 交叉编译
+
+在 Debian/Ubuntu 上先安装交叉编译器与 sysroot 头文件依赖：
+
+```bash
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross
+```
+
+随后执行编译与清理（`common/display-vdi/Makefile` 默认使用 `aarch64-linux-gnu-gcc` / `aarch64-linux-gnu-ar`）：
+
+```bash
+make -C common/display-vdi CC=aarch64-linux-gnu-gcc AR=aarch64-linux-gnu-ar \
+  CFLAGS="-O2 -g -Wall -Wextra -Werror -Wno-unused-parameter"
+make -C common/display-vdi clean
+```
+
+### L420x 部署前 CFI 核查
+
+在华为擎云 L420x 实机部署 `libdisplay_buffer_bridge.so` 前，须核查调用方库是否启用 LLVM cross-DSO CFI（C 构造的包装虚表不含 C++ CFI 元数据，启用后会被拦截）；完整运行说明与 `objdump` 检查步骤见 [`common/display-vdi/README.zh-CN.md`](common/display-vdi/README.zh-CN.md)：
+
+```bash
+readelf -Ws <caller>.z.so | grep -E '__cfi_(check|slowpath)'
+```
+
+> 构建产物已被 Git 忽略，请勿将任何编译二进制提交进仓库。
+
+---
+
 ## 关联仓库
 
 - **配套内核与设备树/ACPI 仓（`GPL-2.0-only`）**：[`PaeoniaOS-Devices/hisilicon-charlotte-kernel`](https://github.com/PaeoniaOS-Devices/hisilicon-charlotte-kernel)
 - **核心适配与构建工具**：[`PaeoniaOS/core`](https://github.com/PaeoniaOS/core)、[`PaeoniaOS/builder`](https://github.com/PaeoniaOS/builder)、[`PaeoniaOS/recovery`](https://github.com/PaeoniaOS/recovery)
-- **设备总索引仓**：[`PaeoniaOS/devices`](https://github.com/PaeoniaOS/devices)（首批代码与配方就绪后，通过 PR 注册 `devices/huawei/qingyun-l420x/` 档案）
+- **设备总索引仓**：[`PaeoniaOS/devices`](https://github.com/PaeoniaOS/devices)（待设备清单就绪后，通过 PR 将 `devices/huawei/qingyun-l420x/` 登记至 `PaeoniaOS/devices`）
 - **移植指南**：[`DEVICE-GUIDELINES.zh-CN.md`](https://github.com/PaeoniaOS/.github/blob/main/DEVICE-GUIDELINES.zh-CN.md)
 
 ## 开源许可与合规
