@@ -2,7 +2,7 @@
 
 # PaeoniaOS-Devices / hisilicon-charlotte-bsp
 
-**OpenHarmony / HarmonyOS Hardware Adaptation Layer (BSP) for HiSilicon Charlotte (`Kirin 9000S / 9000C / T90`) Silicon**
+**OpenHarmony / HarmonyOS Hardware Adaptation Layer (BSP) for HiSilicon Charlotte (`Kirin 9000S / 9000C`) Silicon**
 
 > **Early Development & Compliance**: **Bringing HarmonyOS to more devices.** PaeoniaOS (an open-source project porting HarmonyOS & OpenHarmony to non-native hardware, not a standalone operating system) is under active development and interfaces may change. Public repositories contain source code, recipes, and documentation only (no proprietary firmware or prebuilt commercial images); see [`LEGAL.md`](https://github.com/PaeoniaOS/.github/blob/main/LEGAL.md) for full compliance and non-affiliation terms.
 
@@ -12,7 +12,7 @@
 
 ## Scope & Architecture
 
-This repository hosts the open-source userspace hardware adaptation layer (`Apache-2.0`) shared across HiSilicon Charlotte (`Kirin 9000S / 9000C / T90`) platforms for HarmonyOS & OpenHarmony porting under **PaeoniaOS**. Devices sharing the `hisilicon,charlotte` silicon family reuse `common/` userspace modules and isolate board-specific PC/device configuration under `profiles/<vendor>/<model>/` on `main`.
+This repository hosts the open-source userspace hardware adaptation layer (`Apache-2.0`) shared across HiSilicon Charlotte (`Kirin 9000S / 9000C`) platforms for HarmonyOS & OpenHarmony porting under **PaeoniaOS**. Devices sharing the `hisilicon,charlotte` silicon family reuse `common/` userspace modules and isolate board-specific PC/device configuration under `profiles/<vendor>/<model>/` on `main`.
 
 | Directory | Purpose |
 | :--- | :--- |
