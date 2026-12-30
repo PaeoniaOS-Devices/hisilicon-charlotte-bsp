@@ -1,3 +1,6 @@
+# CI Scope — Verifies: reusable hygiene and DCO gate, Python/shell/GitHub YAML syntax, and host GCC plus ARM64 cross-GCC (-Werror) builds and clean checks of common/display-vdi.
+# CI Scope — Does NOT verify: runtime DRM/KMS execution, caller LLVM cross-DSO CFI checks, RenderService/SA10 desktop bring-up, or on-device Huawei Qingyun L420x hardware behavior.
+
 name: Hygiene, DCO & Syntax Gate
 
 on:
