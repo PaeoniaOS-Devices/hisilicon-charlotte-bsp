@@ -16,8 +16,10 @@
 
 | 目录 | 职责说明 |
 | :--- | :--- |
-| [`common/`](common/README.zh-CN.md) | `Kirin 9000C` 芯片通用用户态适配模块（DRM/KMS 显示合成、CPU/GPU 渲染桥接、调试与 HDC、输入、音频、网络、电源管理及 `PaeoniaOS/recovery` 平台适配）。 |
-| [`profiles/huawei/qingyun-l420x/`](profiles/huawei/qingyun-l420x/README.zh-CN.md) | **华为擎云 L420x**（笔记本）的板级配置、启动参数与硬件适配状态总表。 |
+| [`common/`](common/README.zh-CN.md) | `Kirin 9000C` 通用用户态模块（DRM/KMS、显示/GPU 桥接、HDC、外设与恢复）。 |
+| [`profiles/huawei/qingyun-l420x/`][l420x-dir] | **华为擎云 L420x**（笔记本）的板级配置、启动参数与硬件状态表。 |
+
+[l420x-dir]: profiles/huawei/qingyun-l420x/README.zh-CN.md
 
 ---
 

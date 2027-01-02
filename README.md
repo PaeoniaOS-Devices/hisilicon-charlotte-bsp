@@ -16,8 +16,10 @@ This repository hosts the open-source userspace hardware adaptation layer (`Apac
 
 | Directory | Purpose |
 | :--- | :--- |
-| [`common/`](common/) | Shared `Kirin 9000C` userspace adaptation modules (DRM/KMS display, CPU/GPU rendering bridge, debug/HDC, input, audio, connectivity, power, and `PaeoniaOS/recovery` platform bindings). |
-| [`profiles/huawei/qingyun-l420x/`](profiles/huawei/qingyun-l420x/) | Board profile, init/mount configuration, and hardware adaptation status matrix for **Huawei Qingyun L420x** (PC). |
+| [`common/`](common/) | Shared `Kirin 9000C` HALs (DRM/KMS, display/GPU bridge, HDC, I/O, recovery). |
+| [`profiles/huawei/qingyun-l420x/`][l420x-dir] | Board profile, mount config, and hardware matrix for **Qingyun L420x**. |
+
+[l420x-dir]: profiles/huawei/qingyun-l420x/
 
 ---
 
